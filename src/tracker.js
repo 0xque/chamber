@@ -1,5 +1,5 @@
 import { validCalendarDate, validMonth, sequenceMonths, shiftCalendarDays, trackerCellState } from "./domain.js";
-import {clientScope,canReadClient,canReadAssignedReview} from "./permissions.js";
+import {clientScope,canReadClient,canReadAssignedReview,canReadManagedFiling} from "./permissions.js";
 
 // Permission and audit primitives are passed from the authenticated Worker entrypoint.
 export async function handleWorkflow(request, env, user, deps) {
@@ -138,7 +138,7 @@ export async function handleWorkflow(request, env, user, deps) {
  if(history&&method==="GET") {
   const task=await db.prepare("SELECT id,client_id,assignee_id FROM tasks WHERE firm_id=? AND id=?").bind(user.firm_id,history[1]).first();
   if(!task)return fail("Task not found",404);
-  if(!(await canReadAssignedReview(db,user,task.id))){
+  if(!(await canReadAssignedReview(db,user,task.id))&&!(await canReadManagedFiling(db,user,task.id))){
    if(!(await canReadClient(db,user,task.client_id)))return fail("Task not found",404);
    if(user.role==="staff"&&task.assignee_id!==user.id)return fail("Insufficient permission",403);
   }

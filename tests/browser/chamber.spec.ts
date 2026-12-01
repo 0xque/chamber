@@ -45,7 +45,8 @@ test("Anonymous client-upload link reveals no data before verification",async({p
  const violations=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();
  expect(violations.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.length}))).toEqual([]);
 });
-test("Principal signs in with TOTP, creates a client and navigates registers",async({page,request,browser})=>{
+test("Principal and preparer complete the filing lifecycle from the Gateway",async({page,request,browser})=>{
+ test.setTimeout(90000);
  const origin="http://127.0.0.1:8787";
  const setup=await request.post(origin+"/api/setup",{
   headers:{"Origin":origin,"X-Setup-Token":"test-setup-token-123456789","Content-Type":"application/json"},
@@ -81,10 +82,16 @@ test("Principal signs in with TOTP, creates a client and navigates registers",as
  await page.getByRole("dialog",{name:"Search Chamber"}).getByRole("combobox").fill("Security Audit");
  await page.getByRole("option",{name:/Security Audit/i}).first().click();
  await expect(page.getByRole("heading",{name:"Security Audit"})).toBeVisible();
- const staff=await page.request.post("/api/staff",{headers:{Origin:origin},data:{
-  name:"Browser Preparer",email:"preparer@browser.test",password:"browser-preparer-password-123",role:"staff"
- }});
- expect(staff.status()).toBe(201);
+ await page.keyboard.press("F10");
+ await page.locator(".tp-gateway-menu").getByRole("button",{name:"Staff",exact:true}).click();
+ await page.getByRole("button",{name:"Add staff"}).click();
+ const staffForm=page.getByRole("dialog",{name:"Add firm member"});
+ await staffForm.getByLabel("Full name").fill("Browser Preparer");
+ await staffForm.getByLabel("Work email").fill("preparer@browser.test");
+ await staffForm.getByLabel("Initial password").fill("browser-preparer-password-123");
+ await staffForm.getByLabel("Role").selectOption("staff");
+ await staffForm.getByRole("button",{name:"Save record"}).click();
+ await expect(staffForm).toHaveCount(0);
  await page.keyboard.press("F10");
  await page.keyboard.press("Alt+n");
  const assignment=page.getByRole("dialog",{name:"New assignment"});

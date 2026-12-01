@@ -1,4 +1,4 @@
-import {canReadClient,canReadAssignedReview} from "./permissions.js";
+import {canReadClient,canReadAssignedReview,canReadManagedFiling} from "./permissions.js";
 // Review, assignment, time and comment workflows. No device surveillance is performed.
 export async function handleWork(request,env,user,deps){
  const {output,fail,clean,audit,id,iso,isPrivileged,bodyJSON,validateFirmUser}=deps;
@@ -28,7 +28,7 @@ export async function handleWork(request,env,user,deps){
  const match=path.match(/^\/api\/tasks\/([a-f0-9-]+)\/(assignment|review|comments|timer|time)$/);
  if(!match)return fail("Not found",404);
  const taskId=match[1],kind=match[2],task=await db.prepare("SELECT * FROM tasks WHERE firm_id=? AND id=?").bind(user.firm_id,taskId).first();
- if(!task||(!(await canReadClient(db,user,task.client_id))&&!(await canReadAssignedReview(db,user,taskId))))return fail("Task not found",404);
+ if(!task||(!(await canReadClient(db,user,task.client_id))&&!(await canReadAssignedReview(db,user,taskId))&&(method!=="GET"||!(await canReadManagedFiling(db,user,taskId)))))return fail("Task not found",404);
  const assigned=task.assignee_id===user.id;
  const canAccess=elevated||assigned||task.reviewer_id===user.id;
  if(!canAccess)return fail("Insufficient permission",403);

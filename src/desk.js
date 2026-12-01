@@ -1,4 +1,4 @@
-import {clientScope,staffReviewScope} from "./permissions.js";
+import {clientScope,managerFilingScope,staffReviewScope} from "./permissions.js";
 
 const pageSize=30;
 const pendingDocuments="d.status IN ('missing','requested','rejected')";
@@ -18,14 +18,15 @@ const dateInIndia=()=>new Date(Date.now()+19_800_000).toISOString().slice(0,10);
 
 export async function handleDesk(request,db,user,{output,fail,clean}){
  const url=new URL(request.url);
- const scope=clientScope(user,"c"),staff=user.role==="staff";
+ const scope=clientScope(user,"c"),staff=user.role==="staff",manager=user.role==="manager";
  const reviewScope=staffReviewScope(user);
- const visible=staff?"(("+scope.sql+" AND t.assignee_id=?) OR ("+reviewScope.sql+"))":scope.sql;
+ const filingScope=managerFilingScope(user);
+ const visible=staff?"(("+scope.sql+" AND t.assignee_id=?) OR ("+reviewScope.sql+"))":manager?"("+scope.sql+" OR ("+filingScope.sql+"))":scope.sql;
  const relation=`FROM tasks t JOIN clients c ON c.id=t.client_id AND c.firm_id=t.firm_id
   LEFT JOIN users assignee ON assignee.id=t.assignee_id AND assignee.firm_id=t.firm_id AND assignee.active=1
   LEFT JOIN users reviewer ON reviewer.id=t.reviewer_id AND reviewer.firm_id=t.firm_id AND reviewer.active=1
   WHERE t.firm_id=? AND c.archived_at IS NULL AND ${visible}`;
- const scopedArgs=[user.firm_id,...scope.args,...(staff?[user.id,...reviewScope.args]:[])];
+ const scopedArgs=[user.firm_id,...scope.args,...(staff?[user.id,...reviewScope.args]:filingScope.args)];
  const names="c.name AS client_name,assignee.name AS assignee_name,reviewer.name AS reviewer_name";
  const match=url.pathname.match(/^\/api\/desk\/([a-f0-9-]+)$/);
  if(match){

@@ -170,7 +170,7 @@ async function bootstrap(db,user){
     .bind(user.firm_id,...scope.args,...(staffOnly?[user.id]:[])).all(),
    (principal?db.prepare("SELECT a.*,u.name AS actor_name FROM activity a LEFT JOIN users u ON u.id=a.actor_id WHERE a.firm_id=? ORDER BY a.at DESC LIMIT 200").bind(user.firm_id):
     db.prepare("SELECT a.*,u.name AS actor_name FROM activity a LEFT JOIN users u ON u.id=a.actor_id WHERE a.firm_id=? AND a.actor_id=? ORDER BY a.at DESC LIMIT 200").bind(user.firm_id,user.id)).all(),
-   db.prepare("SELECT id,name,service,frequency,due_day,ask_by_lead_days,active FROM service_templates WHERE firm_id=? ORDER BY name").bind(user.firm_id).all(),
+   db.prepare("SELECT id,name,service,frequency,due_day,ask_by_lead_days,active,filing_required FROM service_templates WHERE firm_id=? ORDER BY name").bind(user.firm_id).all(),
    db.prepare("SELECT e.* FROM service_enrollments e JOIN clients c ON c.id=e.client_id AND c.firm_id=e.firm_id WHERE e.firm_id=? AND "+scope.sql+(staffOnly?" AND e.assignee_id=?":""))
     .bind(user.firm_id,...scope.args,...(staffOnly?[user.id]:[])).all(),
    db.prepare("SELECT id,template_id,name,required,sort_order FROM requirement_templates WHERE firm_id=? ORDER BY sort_order,name").bind(user.firm_id).all()
@@ -354,40 +354,62 @@ async function handleCreateTemplate(data,env,user){
   const day=Number(data.due_day);
   const lead=data.ask_by_lead_days===undefined?10:Number(data.ask_by_lead_days);
   if(!name||!service||!["monthly","quarterly","annual"].includes(frequency)||!Number.isInteger(day)||day<1||day>28||!Number.isInteger(lead)||lead<0||lead>90)return fail("Valid name, service, planning day (1–28) and ask-by lead (0–90) required");
+  if(data.filing_required!==undefined&&typeof data.filing_required!=="boolean")return fail("Filing requirement must be true or false");
   const templateId=id();
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO service_templates(id,firm_id,name,service,frequency,due_day,ask_by_lead_days,active,created_at) VALUES (?,?,?,?,?,?,?,1,?)")
-      .bind(templateId,user.firm_id,name,service,frequency,day,lead,iso()),
-    await audit(env.DB,user,"created","template",templateId,{frequency})
+    env.DB.prepare("INSERT INTO service_templates(id,firm_id,name,service,frequency,due_day,ask_by_lead_days,active,created_at,filing_required) VALUES (?,?,?,?,?,?,?,1,?,?)")
+      .bind(templateId,user.firm_id,name,service,frequency,day,lead,iso(),data.filing_required?1:0),
+    await audit(env.DB,user,"created","template",templateId,{frequency,filing_required:Boolean(data.filing_required)})
   ]);
   return output({id:templateId},201);
 }
 async function handleEnroll(data,env,user){
   if(!isPrivileged(user))return fail("Insufficient permission",403);
   const clientId=clean(data.client_id,100),templateId=clean(data.template_id,100),assigneeId=clean(data.assignee_id,100);
-  const [clientRecord,templateRecord,validUser]=await Promise.all([
-    env.DB.prepare("SELECT id FROM clients WHERE firm_id=? AND id=?").bind(user.firm_id,clientId).first(),
+  const changeReviewer=data.reviewer_id!==undefined;
+  const reviewerId=clean(data.reviewer_id,100);
+  const [clientVisible,templateRecord,validAssignee,validReviewer,existing]=await Promise.all([
+    canReadClient(env.DB,user,clientId),
     env.DB.prepare("SELECT id FROM service_templates WHERE firm_id=? AND id=? AND active=1").bind(user.firm_id,templateId).first(),
-    validateFirmUser(env.DB,user.firm_id,assigneeId)
+    validateFirmUser(env.DB,user.firm_id,assigneeId),
+    validateFirmUser(env.DB,user.firm_id,reviewerId),
+    env.DB.prepare("SELECT reviewer_id FROM service_enrollments WHERE firm_id=? AND client_id=? AND template_id=?")
+      .bind(user.firm_id,clientId,templateId).first()
   ]);
-  if(!clientRecord||!templateRecord||!validUser||!(await canReadClient(env.DB,user,clientId)))return fail("Invalid accessible client, template or assignee");
-  if(user.role==="manager"&&assigneeId){
-   const teammate=await env.DB.prepare("SELECT id FROM users WHERE firm_id=? AND id=? AND (id=? OR manager_id=?) AND active=1")
-    .bind(user.firm_id,assigneeId,user.id,user.id).first();
-   if(!teammate)return fail("Enrollment assignee must belong to your own team",403);
+  if(!clientVisible||!templateRecord||!validAssignee||!validReviewer)return fail("Invalid accessible client, template, assignee or reviewer");
+  if(assigneeId&&assigneeId===(changeReviewer?reviewerId:existing?.reviewer_id))return fail("Choose a reviewer other than the assignee");
+  if(user.role==="manager"){
+   for(const target of [assigneeId,reviewerId]){
+    if(!target)continue;
+    const teammate=await env.DB.prepare("SELECT id FROM users WHERE firm_id=? AND id=? AND (id=? OR manager_id=?) AND active=1")
+     .bind(user.firm_id,target,user.id,user.id).first();
+    if(!teammate)return fail("Enrollment assignee and reviewer must belong to your own team",403);
+   }
   }
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO service_enrollments(id,firm_id,client_id,template_id,assignee_id,active,created_at) VALUES (?,?,?,?,?,1,?) ON CONFLICT(firm_id,client_id,template_id) DO UPDATE SET assignee_id=excluded.assignee_id,active=1")
-      .bind(id(),user.firm_id,clientId,templateId,assigneeId||null,iso()),
-    await audit(env.DB,user,"enrolled","template",templateId,{client_id:clientId})
-  ]);
+  try{
+   await env.DB.batch([
+    env.DB.prepare(`INSERT INTO service_enrollments(id,firm_id,client_id,template_id,assignee_id,reviewer_id,active,created_at)
+     VALUES (?,?,?,?,?,?,1,?) ON CONFLICT(firm_id,client_id,template_id) DO UPDATE SET
+     assignee_id=excluded.assignee_id,reviewer_id=CASE WHEN ? THEN excluded.reviewer_id ELSE service_enrollments.reviewer_id END,active=1`)
+     .bind(id(),user.firm_id,clientId,templateId,assigneeId||null,reviewerId||null,iso(),Number(changeReviewer)),
+    await audit(env.DB,user,"enrolled","template",templateId,{client_id:clientId,assignee_id:assigneeId||null,...(changeReviewer?{reviewer_id:reviewerId||null}:{})})
+   ]);
+  }catch(error){
+   if(/CHECK constraint failed/i.test(String(error)))return fail("Enrollment changed. Refresh and choose a separate reviewer.",409);
+   throw error;
+  }
   return output({ok:true},201);
 }
 async function generatePeriod(db,ym,firmId=null,actorId=null) {
   if(!calendarPeriod(ym,"monthly"))throw Error("Invalid work period");
-  const query=firmId
-    ?db.prepare("SELECT e.firm_id,e.client_id,e.assignee_id,t.id AS template_id,t.name,t.service,t.frequency,t.due_day,t.ask_by_lead_days,t.due_shift,t.verified_at,t.starter_code FROM service_enrollments e JOIN service_templates t ON t.id=e.template_id AND t.firm_id=e.firm_id WHERE e.firm_id=? AND e.active=1 AND t.active=1 AND (t.starter_code IS NULL OR t.verified_at IS NOT NULL) LIMIT 2000").bind(firmId)
-    :db.prepare("SELECT e.firm_id,e.client_id,e.assignee_id,t.id AS template_id,t.name,t.service,t.frequency,t.due_day,t.ask_by_lead_days,t.due_shift,t.verified_at,t.starter_code FROM service_enrollments e JOIN service_templates t ON t.id=e.template_id AND t.firm_id=e.firm_id WHERE e.active=1 AND t.active=1 AND (t.starter_code IS NULL OR t.verified_at IS NOT NULL) LIMIT 2000");
+  const select=`SELECT e.firm_id,e.client_id,assignee.id AS assignee_id,reviewer.id AS reviewer_id,t.filing_required,
+   t.id AS template_id,t.name,t.service,t.frequency,t.due_day,t.ask_by_lead_days,t.due_shift,t.verified_at,t.starter_code
+   FROM service_enrollments e JOIN service_templates t ON t.id=e.template_id AND t.firm_id=e.firm_id
+   JOIN clients c ON c.id=e.client_id AND c.firm_id=e.firm_id AND c.archived_at IS NULL
+   LEFT JOIN users assignee ON assignee.id=e.assignee_id AND assignee.firm_id=e.firm_id AND assignee.active=1
+   LEFT JOIN users reviewer ON reviewer.id=e.reviewer_id AND reviewer.firm_id=e.firm_id AND reviewer.active=1
+   WHERE e.active=1 AND t.active=1 AND (t.starter_code IS NULL OR t.verified_at IS NOT NULL)`;
+  const query=firmId?db.prepare(select+" AND e.firm_id=? LIMIT 2000").bind(firmId):db.prepare(select+" LIMIT 2000");
   const records=(await query.all()).results;
   let created=0,already=0;
   const requirementCache=new Map(),calendarCache=new Map();
@@ -421,8 +443,8 @@ async function generatePeriod(db,ym,firmId=null,actorId=null) {
     const checklist=requirementCache.get(cacheKey);
     try {
       await db.batch([
-        db.prepare("INSERT INTO tasks(id,firm_id,client_id,title,service,period,due_date,ask_by_date,assignee_id,priority,status,notes,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(taskId,row.firm_id,row.client_id,row.name,row.service,period,due,askBy,row.assignee_id||null,"medium","todo","Planning date only; verify statutory filing dates separately.",at,at),
+        db.prepare("INSERT INTO tasks(id,firm_id,client_id,title,service,period,due_date,ask_by_date,assignee_id,reviewer_id,priority,status,notes,created_at,updated_at,filing_required) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(taskId,row.firm_id,row.client_id,row.name,row.service,period,due,askBy,row.assignee_id,row.reviewer_id,"medium","todo","Planning date only; verify statutory filing dates separately.",at,at,row.filing_required),
         db.prepare("INSERT INTO recurrence_runs(id,firm_id,template_id,client_id,period,task_id,created_at) VALUES (?,?,?,?,?,?,?)")
           .bind(id(),row.firm_id,row.template_id,row.client_id,period,taskId,at),
         db.prepare("INSERT INTO task_events(id,firm_id,task_id,actor_id,from_status,to_status,at) VALUES(?,?,?,?,?,?,?)")

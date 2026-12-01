@@ -53,7 +53,7 @@ export default function FirmDesk({workspace,preview,onOpen,active}:{workspace:Wo
   void api<Result>("/api/desk?"+params).then(data=>{if(alive)setResult(data)})
    .catch(error=>{if(alive)setError(error.message)});
   return()=>{alive=false};
- },[queue,page,appliedQuery,attempt,preview,active]);
+ },[queue,page,appliedQuery,attempt,preview,active,workspace]);
 
  function move(event:KeyboardEvent<HTMLButtonElement>,index:number){
   if(!["ArrowUp","ArrowDown","Home","End"].includes(event.key))return;

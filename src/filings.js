@@ -1,4 +1,4 @@
-import {clientScope,canReadClient} from "./permissions.js";
+import {clientScope,canReadClient,canReadManagedFiling,managerFilingScope} from "./permissions.js";
 import {validCalendarDate} from "./domain.js";
 
 const kinds=new Set(["return","challan","acknowledgement","certificate","other"]);
@@ -27,8 +27,9 @@ export async function handleFilings(request,env,user,deps){
   };
   if(filter&&filter!=="all"&&!Object.hasOwn(filters,filter))return fail("Unknown evidence filter");
   const terms=filters[filter]?" AND "+filters[filter]:"";
-  const query=" FROM tasks t JOIN clients c ON c.id=t.client_id AND c.firm_id=t.firm_id WHERE t.firm_id=? AND c.archived_at IS NULL AND "+scope.sql+" AND t.status='done'"+terms+(search?" AND (c.name LIKE ? OR t.title LIKE ? OR t.period LIKE ?)":"");
-  const args=[firm,...scope.args,...(search?Array(3).fill("%"+search+"%"):[])];
+  const filingScope=managerFilingScope(user);
+  const query=" FROM tasks t JOIN clients c ON c.id=t.client_id AND c.firm_id=t.firm_id WHERE t.firm_id=? AND c.archived_at IS NULL AND ("+scope.sql+" OR ("+filingScope.sql+")) AND t.status='done'"+terms+(search?" AND (c.name LIKE ? OR t.title LIKE ? OR t.period LIKE ?)":"");
+  const args=[firm,...scope.args,...filingScope.args,...(search?Array(3).fill("%"+search+"%"):[])];
   const select=`SELECT t.id,t.title,t.period,t.service,t.due_date,t.filing_required,c.name AS client_name,
    (SELECT COUNT(*) FROM filing_evidence f WHERE f.firm_id=t.firm_id AND f.task_id=t.id) AS evidence_count,
    EXISTS(SELECT 1 FROM filing_evidence f WHERE f.firm_id=t.firm_id AND f.task_id=t.id AND f.confirms_filing=1) AS filed`;
@@ -38,7 +39,7 @@ export async function handleFilings(request,env,user,deps){
  const match=url.pathname.match(/^\/api\/filings\/([a-f0-9-]+)$/);
  if(!match)return fail("Not found",404);
  const task=await db.prepare("SELECT id,client_id,status,filing_required FROM tasks WHERE id=? AND firm_id=?").bind(match[1],firm).first();
- if(!task||!(await canReadClient(db,user,task.client_id)))return fail("Assignment not found",404);
+ if(!task||(!(await canReadClient(db,user,task.client_id))&&!(await canReadManagedFiling(db,user,task.id))))return fail("Assignment not found",404);
  if(request.method==="GET"){
   const entries=(await db.prepare(`SELECT f.id,f.kind,f.reference,f.filed_on,f.evidence_location,f.note,f.created_at,f.confirms_filing,u.name AS recorded_by
    FROM filing_evidence f JOIN users u ON u.id=f.recorded_by AND u.firm_id=f.firm_id
