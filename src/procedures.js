@@ -1,4 +1,4 @@
-import {canReadClient} from "./permissions.js";
+import {canReadClient,canReadAssignedReview,canReadManagedFiling} from "./permissions.js";
 
 export function normalizeProcedureBody(value){
  if(typeof value!=="string")return null;
@@ -12,8 +12,9 @@ export async function handleProcedures(request,env,user,deps){
  const taskMatch=url.pathname.match(/^\/api\/procedures\/task\/([a-f0-9-]+)$/);
  if(taskMatch&&request.method==="GET"){
   const t=await db.prepare("SELECT id,client_id,service,assignee_id,reviewer_id FROM tasks WHERE firm_id=? AND id=?").bind(firm,taskMatch[1]).first();
-  if(!t||!(await canReadClient(db,user,t.client_id)))return fail("Assignment not found",404);
-  if(user.role==="staff"&&t.assignee_id!==user.id&&t.reviewer_id!==user.id)return fail("Assignment not found",404);
+  if(!t)return fail("Assignment not found",404);
+  const normalAccess=(user.role!=="staff"||t.assignee_id===user.id)&&await canReadClient(db,user,t.client_id);
+  if(!normalAccess&&!(await canReadAssignedReview(db,user,t.id))&&!(await canReadManagedFiling(db,user,t.id)))return fail("Assignment not found",404);
   const procedure=await db.prepare("SELECT id,service,version,title,body,published_at FROM firm_procedures WHERE firm_id=? AND service=? ORDER BY version DESC LIMIT 1").bind(firm,t.service).first();
   return output({procedure:procedure||null});
  }
