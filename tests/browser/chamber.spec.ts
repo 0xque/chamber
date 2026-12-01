@@ -163,6 +163,33 @@ test("Principal and preparer complete the filing lifecycle from the Gateway",asy
   await page.keyboard.press("Escape");
   await desk.getByLabel("Queue").selectOption("filed");
   await expect(desk.getByRole("row",{name:/Synthetic filing lifecycle/})).toContainText("Filed");
+  await page.keyboard.press("Control+k");
+  const goTo=page.getByRole("dialog",{name:"Search Chamber"});
+  await goTo.getByRole("combobox").fill("Notice Register");
+  await goTo.getByRole("option",{name:/Notice Register/}).first().click();
+  await page.getByRole("button",{name:"Record notice"}).click();
+  await page.getByLabel("Client",{exact:true}).selectOption({label:"Browser Test Enterprises"});
+  await page.getByLabel("Response assignment").selectOption({label:"Synthetic filing lifecycle"});
+  await page.getByLabel("Authority",{exact:true}).fill("Fictional authority");
+  await page.getByLabel("Notice reference").fill("BROWSER-NOTICE-01");
+  await page.getByLabel("Subject").fill("Synthetic notice");
+  await page.getByLabel("Received date").fill("2026-01-01");
+  await page.getByLabel("Response date on the notice").fill("2026-01-04");
+  await page.getByLabel("Notice evidence location").fill("Fictional archive/notice.pdf");
+  await page.getByRole("button",{name:"Save notice"}).click();
+  await expect(page.getByRole("heading",{name:"BROWSER-NOTICE-01 · Synthetic notice"})).toBeVisible();
+  await page.getByRole("button",{name:"Record response"}).click();
+  await page.getByLabel("Response acknowledgement reference").fill("BROWSER-REPLY-01");
+  await page.getByLabel("Response date",{exact:true}).fill("2026-01-02");
+  await page.getByLabel("Response evidence location").fill("Fictional archive/reply.pdf");
+  await page.getByRole("button",{name:"Save response"}).click();
+  await expect(page.getByText(/Reply BROWSER-REPLY-01/)).toContainText("Browser Principal");
+  await page.getByRole("button",{name:"Close notice"}).click();
+  await page.getByLabel("Reason for closing").fill("Fictional closure recorded");
+  await page.getByRole("button",{name:"Confirm closure"}).click();
+  await expect(page.getByText(/Fictional closure recorded/)).toBeVisible();
+  await page.getByRole("button",{name:"Open Synthetic filing lifecycle"}).click();
+  await expect(page.getByRole("region",{name:"Filing"}).getByText("Filed",{exact:true})).toBeVisible();
  }finally{await staffPage.close()}
 
 });

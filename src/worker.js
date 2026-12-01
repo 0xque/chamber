@@ -5,6 +5,7 @@ import { handleClientMaster } from "./clients.js";
 import { handleWork } from "./work.js";
 import { handleDesk } from "./desk.js";
 import { handleFilings } from "./filings.js";
+import { handleNotices } from "./notices.js";
 import { handleImports } from "./imports.js";
 import { handleMessages } from "./messages.js";
 import { handleReports } from "./reports.js";
@@ -550,6 +551,7 @@ async function api(request,env) {
     if(path==="/api/export"&&method==="GET") return handleExport(request,env,user);
     if(path==="/api/files"||path.startsWith("/api/files/"))return handleFiles(request,env,user,{output,fail,clean,audit,id,iso});
     if(path.startsWith("/api/sheets/"))return handleSheetSettings(request,env,user,{output,fail,clean,audit,id,iso,bodyJSON});
+    if(path==="/api/notices"||path.startsWith("/api/notices/"))return handleNotices(request,env,user,{output,fail,clean,bodyJSON,audit,id,iso,isPrivileged});
     if(path.startsWith("/api/reports/"))return handleReports(request,env,user,{output,fail,isPrivileged});
     if(path.startsWith("/api/delivery/"))return handleDelivery(request,env,user,{output,fail,clean,audit,iso,bodyJSON});
     if(path.startsWith("/api/messages/"))

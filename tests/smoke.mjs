@@ -120,6 +120,21 @@ assert.ok(ok(await call("/api/filings?filter=filed")).rows.some(item=>item.id===
 assert.equal((await call("/api/filings/"+task.id,"PATCH",{filing_required:false})).res.status,409);
 const audit=ok(await call("/api/bootstrap")).activity.filter(item=>item.event==="confirmed_filing");
 assert.deepEqual(audit.map(item=>item.entity_id),[confirmation.id]);
+const noticeInput={client_id:clientA.id,task_id:task.id,authority:"Fictional Authority",
+ reference:"SYN-NOTICE-01",subject:"Synthetic response request",received_on:"2026-01-02",
+ response_due_on:"2026-01-20",receipt_location:"Fictional archive/notice.pdf"};
+assert.equal((await call("/api/notices","POST",noticeInput,staffCookie)).res.status,403);
+assert.equal((await call("/api/notices","POST",{...noticeInput,task_id:hiddenTask.id})).res.status,404);
+const notice=ok(await call("/api/notices","POST",noticeInput));
+assert.equal((await call("/api/notices","POST",noticeInput)).res.status,409);
+assert.equal((await call("/api/notices/"+notice.id,"GET",undefined,staffCookie)).res.status,403);
+assert.equal(ok(await call("/api/notices?q=SYN-NOTICE-01")).items[0].task_id,task.id);
+assert.equal((await call("/api/notices/"+notice.id,"PATCH",{action:"reply",reference:"NO-EVIDENCE",date:"2026-01-03"})).res.status,400);
+ok(await call("/api/notices/"+notice.id,"PATCH",{action:"reply",reference:"SYN-REPLY-01",location:"Fictional archive/reply.pdf",date:"2026-01-03"}));
+assert.equal(ok(await call("/api/notices/"+notice.id)).notice.replied_by_name,"Test Principal");
+ok(await call("/api/notices/"+notice.id,"PATCH",{action:"close",note:"Fictional authority accepted the response"}));
+assert.equal(ok(await call("/api/notices?status=closed")).items[0].id,notice.id);
+assert.equal((await call("/api/notices/"+notice.id,"PATCH",{action:"close",note:"Duplicate closure"})).res.status,409);
 assert.equal(snap.documents[0].status,"verified");
 assert.ok(snap.activity.length >= 7);
 const csv = await call("/api/export?kind=clients");
@@ -351,6 +366,17 @@ assert.equal((await call("/api/tasks/"+managedTask.id+"/assignment","PATCH",{
 const managerNewClient=ok(await call("/api/clients","POST",{name:"Manager Added Company"},managerCookie));
 const ownedProfile=ok(await call("/api/clients/"+managerNewClient.id+"/profile","GET",undefined,managerCookie));
 assert.equal(ownedProfile.client.manager_id,teamManager.id);
+const filingClient=ok(await call("/api/clients","POST",{name:"Scoped filing-only client"}));
+const managerFiling=ok(await call("/api/tasks","POST",{
+ client_id:filingClient.id,title:"Scoped completed filing",service:"Synthetic",assignee_id:reportStaff.id,
+ reviewer_id:teamManager.id,filing_required:true
+}));
+ok(await call("/api/tasks/"+managerFiling.id,"PATCH",{status:"review"}));
+ok(await call("/api/tasks/"+managerFiling.id+"/review","POST",{decision:"approve"},managerCookie));
+assert.equal((await call("/api/clients/"+filingClient.id+"/profile","GET",undefined,managerCookie)).res.status,403);
+assert.ok(ok(await call("/api/desk?queue=filing","GET",undefined,managerCookie)).items.some(item=>item.id===managerFiling.id));
+assert.equal((await call("/api/desk/"+privateTask.id,"GET",undefined,managerCookie)).res.status,404);
+assert.ok(ok(await call("/api/filings/"+managerFiling.id,"POST",{...acknowledgement,reference:"MANAGER-TEST-ACK"},managerCookie)).id);
 const trackerForManager=ok(await call("/api/tracker?from=2026-04","GET",undefined,managerCookie));
 assert.ok(trackerForManager.clients.some(c=>c.id===managedClient.id));
 assert.equal(trackerForManager.clients.some(c=>c.id===privateClient.id),false);
