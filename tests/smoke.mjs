@@ -219,6 +219,18 @@ assert.equal((await call("/api/desk/"+tId,"GET",undefined,reviewerCookie)).res.s
 ok(await call("/api/tasks/"+tId,"PATCH",{status:"review"},staffCookie));
 const approved=ok(await call("/api/tasks/"+tId+"/review","POST",{decision:"approve",note:"Reviewed"},reviewerCookie));
 assert.equal(approved.status,"done");
+const billing=await call("/api/export?kind=billing");
+assert.equal(billing.res.status,200);
+assert.match(billing.res.headers.get("content-disposition"),/chamber-billing.csv/);
+const billingRows=billing.body.trim().split("\r\n");
+assert.match(billingRows[0],/recorded_minutes,filing_status/);
+assert.ok(billingRows.some(row=>row.includes(task.id)&&row.endsWith('"filed"')));
+assert.ok(billingRows.some(row=>row.includes(tId)&&row.includes('"'+stopped.minutes+'"')));
+assert.ok(!billing.body.includes(hiddenTask.id));
+assert.ok(!billing.body.includes("Fictional archive"));
+assert.equal((await call("/api/export?kind=billing","GET",undefined,staffCookie)).res.status,403);
+assert.equal((await call("/api/export?kind=billing&from=2026-02-30")).res.status,400);
+assert.ok(!(await call("/api/export?kind=billing&through=2020-01-01")).body.includes(task.id));
 const members=ok(await call("/api/workload"));
 assert.ok(members.members.some(m=>m.id===staff.id));
 const deniedWorkload=await call("/api/workload","GET",undefined,staffCookie);

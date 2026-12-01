@@ -146,6 +146,10 @@ export default function App(){
  },[]);
  const closeDeskEntry=useCallback(()=>selectDeskEntry(null),[selectDeskEntry]);
  const navigate=useCallback((next:View)=>{if(window.location.hash.startsWith("#assignment/"))selectDeskEntry(null);setView(next);setSelected(null);setQuery("");setWorkFilter("all");setMobileNavOpen(false);setExpandedTracker(false);setExpandedBoard(false);setExpandedRequest(false);setExpandedDocuments(false);setFilingRegister(false)},[selectDeskEntry]);
+ const openAssignment=useCallback((assignmentId:string)=>{
+  navigate("desk");
+  selectDeskEntry(assignmentId);
+ },[navigate,selectDeskEntry]);
  useEffect(()=>{
   const handler=(e:KeyboardEvent)=>{
    if(!workspace)return;
@@ -218,7 +222,7 @@ export default function App(){
  const taskDetails=(t:Task)=> <div className="detail-card"><div className="detail-head"><div><p className="hint">ASSIGNMENT DETAILS</p><h2>{t.title}</h2><p className="muted small">{clientName(t.client_id)} · {t.service} · {t.period??"No period"}</p></div><button aria-label="Close" className="close-button" onClick={()=>setSelected(null)}><X size={18}/></button></div>
   <div className="detail-kv"><div><label>Assignee</label><span>{memberName(t.assignee_id)}</span></div><div><label>Due date</label><span>{formatDate(t.due_date)}</span></div><div><label>Ask by</label><span>{formatDate(t.ask_by_date)}</span></div><div><label>Reviewer</label><span>{memberName(t.reviewer_id)}</span></div><div><label>Priority</label><StatusBadge status={t.priority}/></div></div>
   <div className="field" style={{marginTop:20}}><label htmlFor="task-status">Update status</label><select id="task-status" value={t.status} disabled={busy||preview||t.status==="done"||t.status==="review"} onChange={e=>changeTask(t,e.target.value as TaskStatus)}>{taskStatuses.filter(st=>st!=="done"||t.status==="done").map(st=><option key={st} value={st}>{statusLabel(st)}</option>)}</select></div>
-  <div style={{marginTop:12}}><Button onClick={()=>{navigate("board");setExpandedBoard(true);setSelected(t.id)}}>Open assignment workflow</Button></div>
+  <div style={{marginTop:12}}><Button onClick={()=>{if(preview){navigate("board");setExpandedBoard(true);setSelected(t.id)}else openAssignment(t.id)}}>Open assignment workflow</Button></div>
   <TaskProcedure key={t.id} taskId={t.id} preview={preview}/>
   <div className="detail-tabs"><span>Required documents</span></div>{workspace?.documents.filter(d=>d.task_id===t.id).map(d=><div className="detail-mini" key={d.id}><strong>{d.name}</strong> <StatusBadge status={d.status}/></div>)}
   {workspace?.documents.filter(d=>d.task_id===t.id).length===0&&<p className="muted small">No document requirements.</p>}
@@ -370,6 +374,15 @@ export default function App(){
    {key:"review",title:"Pending Review",render:m=>tasks.filter(t=>t.assignee_id===m.id&&t.status==="review").length}
   ];
   return <>{previewBanner()}<Heading title="Work Reports" subtitle="Firm summary and staff-wise work distribution" actions={<Button onClick={()=>download("tasks")}><ArrowDownToLine size={16}/> Export Work</Button>}/>
+   {principal&&<Panel title="Billing handoff">
+    <p className="hint">Export reviewed assignments for billing preparation in Excel or Tally. The CSV includes the client code, period, recorded time and filing state.</p>
+    <form className="toolbar" action="/api/export" method="get">
+     <input type="hidden" name="kind" value="billing"/>
+     <label>Approved from <input className="control" type="date" name="from" disabled={preview}/></label>
+     <label>Approved through <input className="control" type="date" name="through" disabled={preview}/></label>
+     <Button type="submit" disabled={preview}><ArrowDownToLine size={16}/> Export billing CSV</Button>
+    </form>
+   </Panel>}
    <div className="erp-section-header">Assignment Summary</div>
    <table className="erp-report-summary"><tbody>{summary.map(([name,count])=><tr key={name}><th scope="row">{name}</th><td>{count}</td></tr>)}</tbody></table>
    <div className="erp-section-header">Staff-wise Work Distribution</div>
@@ -398,7 +411,7 @@ export default function App(){
    </>;
   }
  let page:ReactNode=null;
- if(workspace){switch(view){case "desk":page=showDesk();break;case "work":page=showWork();break;case "board":page=expandedBoard?<><div className="toolbar"><Button onClick={()=>{setExpandedBoard(false);setSelected(null)}}>Back to task register</Button></div><WorkBoard workspace={workspace} preview={preview} mode="board" initialTaskId={selected} onRefresh={refresh}/></>:<><div className="toolbar"><Button onClick={()=>setExpandedBoard(true)}>Assignment and review tools</Button></div><TallyTaskRegister workspace={workspace} onNavigate={navigate} preview={preview} onOpen={t=>{setSelected(t.id);setExpandedBoard(true)}}/></>;break;case "myday":page=<WorkBoard workspace={workspace} preview={preview} mode="myday" onRefresh={refresh}/>;break;case "clients":page=showClients();break;case "import":page=<ImportWizard workspace={workspace} preview={preview} onRefresh={refresh}/>;break;case "requests":page=expandedRequest?<Composer workspace={workspace} preview={preview} onRefresh={refresh}/>:<TallyRequestVoucher workspace={workspace} preview={preview} onAdvanced={()=>setExpandedRequest(true)}/>;break;case "reminders":page=<Reminders workspace={workspace} preview={preview}/>;break;case "insights":page=<Insights preview={preview} demoCount={workspace.tasks.length} onNavigate={navigate}/>;break;case "documents":page=expandedDocuments?showDocuments():<TallyReceivedVoucher workspace={workspace} preview={preview} onAdvanced={()=>setExpandedDocuments(true)}/>;break;case "tracker":page=expandedTracker?<DataTracker workspace={workspace} preview={preview}/>:<TallyDataGrid workspace={workspace} preview={preview} onNavigate={navigate} onOpenRecord={()=>setExpandedTracker(true)}/>;break;case "compliance":page=showCompliance();break;case "notices":page=<NoticeRegister workspace={workspace} preview={preview} onAssignment={id=>{navigate("desk");selectDeskEntry(id)}}/>;break;case "team":page=showTeam();break;case "reports":page=showReports();break;case "activity":page=showActivity();break;case "security":page=<SecurityLog principal={Boolean(principal)} preview={preview}/>;break;case "onboarding":page=<Onboarding workspace={workspace} preview={preview} onNavigate={navigate} onRefresh={refresh}/>;break;case "settings":page=showSettings();break;}}
+ if(workspace){switch(view){case "desk":page=showDesk();break;case "work":page=showWork();break;case "board":page=expandedBoard?<><div className="toolbar"><Button onClick={()=>{setExpandedBoard(false);setSelected(null)}}>Back to task register</Button></div><WorkBoard workspace={workspace} preview={preview} mode="board" initialTaskId={selected} onRefresh={refresh}/></>:<><div className="toolbar"><Button onClick={()=>setExpandedBoard(true)}>Assignment and review tools</Button></div><TallyTaskRegister workspace={workspace} onNavigate={navigate} preview={preview} onOpen={t=>{if(preview){setSelected(t.id);setExpandedBoard(true)}else openAssignment(t.id)}}/></>;break;case "myday":page=<WorkBoard workspace={workspace} preview={preview} mode="myday" onRefresh={refresh}/>;break;case "clients":page=showClients();break;case "import":page=<ImportWizard workspace={workspace} preview={preview} onRefresh={refresh}/>;break;case "requests":page=expandedRequest?<Composer workspace={workspace} preview={preview} onRefresh={refresh}/>:<TallyRequestVoucher workspace={workspace} preview={preview} onAdvanced={()=>setExpandedRequest(true)}/>;break;case "reminders":page=<Reminders workspace={workspace} preview={preview}/>;break;case "insights":page=<Insights preview={preview} demoCount={workspace.tasks.length} onNavigate={navigate}/>;break;case "documents":page=expandedDocuments?showDocuments():<TallyReceivedVoucher workspace={workspace} preview={preview} onAdvanced={()=>setExpandedDocuments(true)}/>;break;case "tracker":page=expandedTracker?<DataTracker workspace={workspace} preview={preview}/>:<TallyDataGrid workspace={workspace} preview={preview} onNavigate={navigate} onOpenRecord={()=>setExpandedTracker(true)}/>;break;case "compliance":page=showCompliance();break;case "notices":page=<NoticeRegister workspace={workspace} preview={preview} onAssignment={openAssignment}/>;break;case "team":page=showTeam();break;case "reports":page=showReports();break;case "activity":page=showActivity();break;case "security":page=<SecurityLog principal={Boolean(principal)} preview={preview}/>;break;case "onboarding":page=<Onboarding workspace={workspace} preview={preview} onNavigate={navigate} onRefresh={refresh}/>;break;case "settings":page=showSettings();break;}}
  if(!session)return <main className="initial-loading">Loading Chamber…</main>;
  const portalToken=typeof window==="undefined"?null:window.location.hash.match(/^#\/portal\/([0-9a-f]{64})$/)?.[1];
  if(portalToken)return <ClientPortal token={portalToken}/>;

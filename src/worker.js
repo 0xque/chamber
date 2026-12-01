@@ -473,18 +473,40 @@ async function handleGenerate(data,env,user){
 }
 
 async function handleExport(request,env,user) {
-  if (user.role!=="principal") return fail("Only principals may export firm-wide data",403);
-  const kind=new URL(request.url).searchParams.get("kind");
+  if(user.role!=="principal")return fail("Only principals may export firm-wide data",403);
+  const params=new URL(request.url).searchParams,kind=params.get("kind");
   const columns={
     clients:["id","name","category","email","phone","created_at"],
     tasks:["id","client_id","title","service","period","due_date","assignee_id","status","priority","updated_at"],
-    documents:["id","task_id","name","status","requested_at","received_at","verified_at"]
+    documents:["id","task_id","name","status","requested_at","received_at","verified_at"],
+    billing:["assignment_id","client_code","client_name","assignment","service","work_period","approved_on","recorded_minutes","filing_status"]
   };
-  if(!columns[kind])return fail("Unknown export type");
-  const rows=await env.DB.prepare("SELECT "+columns[kind].join(",")+" FROM "+kind+" WHERE firm_id=? ORDER BY created_at DESC LIMIT 10000".replace(kind==="documents"?"created_at DESC":"no-sentinel",kind==="documents"?"updated_at DESC":"no-sentinel")).bind(user.firm_id).all();
-  await (await audit(env.DB,user,"exported","data",kind,{rows:rows.results.length})).run();
-  const csv=[columns[kind].join(","),...rows.results.map(row=>columns[kind].map(key=>csvCell(row[key])).join(","))].join("\r\n");
-  return new Response(csv,{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=chamber-"+kind+".csv","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+  if(!Object.hasOwn(columns,kind))return fail("Unknown export type");
+  let rows;
+  if(kind==="billing"){
+   const from=params.get("from")||"",through=params.get("through")||"";
+   if((from&&!validCalendarDate(from))||(through&&!validCalendarDate(through))||(from&&through&&from>through))
+    return fail("Select a valid approval date range");
+   rows=(await env.DB.prepare(`SELECT t.id AS assignment_id,c.code AS client_code,c.name AS client_name,
+    t.title AS assignment,t.service,t.period AS work_period,date(t.completed_at,'+05:30') AS approved_on,
+    (SELECT SUM(te.duration_minutes) FROM time_entries te WHERE te.firm_id=t.firm_id AND te.task_id=t.id AND te.stopped_at IS NOT NULL) AS recorded_minutes,
+    CASE WHEN EXISTS(SELECT 1 FROM filing_evidence f WHERE f.firm_id=t.firm_id AND f.task_id=t.id AND f.confirms_filing=1)
+      THEN 'filed' WHEN t.filing_required=1 THEN 'awaiting_confirmation' ELSE 'not_marked_required' END AS filing_status
+    FROM tasks t JOIN clients c ON c.id=t.client_id AND c.firm_id=t.firm_id
+    WHERE t.firm_id=? AND t.status='done' AND t.completed_at IS NOT NULL
+     AND EXISTS(SELECT 1 FROM task_events e WHERE e.firm_id=t.firm_id AND e.task_id=t.id AND e.from_status='review'
+      AND e.to_status='done' AND e.at=t.completed_at AND e.actor_id=t.completed_by)
+     AND (?='' OR approved_on>=?) AND (?='' OR approved_on<=?)
+    ORDER BY t.completed_at DESC,t.id LIMIT 10001`).bind(user.firm_id,from,from,through,through).all()).results;
+   if(rows.length>10000)return fail("Choose a narrower approval date range",422);
+  }else{
+   const order=kind==="documents"?"updated_at":"created_at";
+   rows=(await env.DB.prepare("SELECT "+columns[kind].join(",")+" FROM "+kind+" WHERE firm_id=? ORDER BY "+order+" DESC LIMIT 10000")
+    .bind(user.firm_id).all()).results;
+  }
+  await (await audit(env.DB,user,"exported","data",kind,{rows:rows.length})).run();
+  const csv=[columns[kind].join(","),...rows.map(row=>columns[kind].map(key=>csvCell(row[key])).join(","))].join("\r\n");
+  return new Response((kind==="billing"?"\uFEFF":"")+csv,{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=chamber-"+kind+".csv","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 }
 async function api(request,env) {
   if (!env.DB) return fail("Database binding missing",503);

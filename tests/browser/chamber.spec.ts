@@ -100,9 +100,20 @@ test("Principal and preparer complete the filing lifecycle from the Gateway",asy
  await assignment.getByLabel("Service (GST / TDS / Audit)").fill("Fictional service");
  await assignment.getByLabel("Assignee").selectOption({label:"Browser Preparer"});
  await assignment.getByLabel("Reviewer").selectOption({label:"Browser Principal"});
+ await assignment.getByLabel("Priority").selectOption("medium");
  await assignment.getByLabel("Requires portal filing confirmation").check();
  await assignment.getByRole("button",{name:"Save record"}).click();
  await expect(assignment).toHaveCount(0);
+ await page.keyboard.press("F12");
+ const procedures=page.getByRole("heading",{name:"Firm procedures"});
+ await expect(procedures).toBeVisible();
+ const procedurePanel=page.getByLabel("Service",{exact:true}).last();
+ await procedurePanel.selectOption({label:"Fictional service"});
+ await page.getByLabel("Procedure title").fill("Synthetic preparation instructions");
+ await page.getByLabel("Internal instructions").fill("Tie the fictional ledger to its document checklist.");
+ await page.getByRole("button",{name:"Publish revision"}).click();
+ await expect(page.getByText(/Published revision 1/)).toBeVisible();
+ await page.keyboard.press("F10");
  await page.getByRole("button",{name:"Refresh queue"}).click();
  const desk=page.getByRole("region",{name:"Firm Desk"});
  await expect(desk.getByRole("row",{name:/Synthetic filing lifecycle/})).toContainText("Start preparation");
@@ -128,6 +139,8 @@ test("Principal and preparer complete the filing lifecycle from the Gateway",asy
   await staffPage.getByLabel("Password",{exact:true}).fill("browser-preparer-password-123");
   await staffPage.getByRole("button",{name:"Sign in",exact:true}).click();
   await staffPage.getByRole("button",{name:"Synthetic filing lifecycle"}).click();
+  await staffPage.getByRole("button",{name:"How to do this work"}).click();
+  await expect(staffPage.getByText("Tie the fictional ledger to its document checklist.")).toBeVisible();
   await staffPage.getByRole("button",{name:"Submit for review"}).click();
   await expect(staffPage.getByRole("alert")).toContainText("Receive the required client information");
   await expect(staffPage.getByLabel("Update Fictional invoice register").locator("option[value=verified]")).toHaveCount(0);
@@ -190,6 +203,13 @@ test("Principal and preparer complete the filing lifecycle from the Gateway",asy
   await expect(page.getByText(/Fictional closure recorded/)).toBeVisible();
   await page.getByRole("button",{name:"Open Synthetic filing lifecycle"}).click();
   await expect(page.getByRole("region",{name:"Filing"}).getByText("Filed",{exact:true})).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await goTo.getByRole("combobox").fill("Reports");
+  await goTo.getByRole("option",{name:/^Reports/}).first().click();
+  await expect(page.getByRole("heading",{name:"Billing handoff"})).toBeVisible();
+  const billingDownload=page.waitForEvent("download");
+  await page.getByRole("button",{name:"Export billing CSV"}).click();
+  expect((await billingDownload).suggestedFilename()).toBe("chamber-billing.csv");
  }finally{await staffPage.close()}
 
 });
