@@ -1,5 +1,6 @@
 import {providerReady,sendWithProvider,ProviderFailure,verifyMetaSignature} from "./delivery-provider.js";
 import {canReadClient} from "./permissions.js";
+import {validEmail} from "./validation.js";
 
 const nowISO=()=>new Date().toISOString();
 const plusMinutes=(minutes)=>new Date(Date.now()+minutes*60_000).toISOString();
@@ -11,6 +12,22 @@ function safeError(e){return e instanceof ProviderFailure?e.message:"Provider de
 const holdUntil=(iso)=>Date.parse(iso)>Date.now();
 const identifiers=/^[a-f0-9-]{36}$/;
 function isPhoneMatch(a,b){return String(a||"").replace(/\D/g,"")===String(b||"").replace(/\D/g,"")}
+const normalizedEmail=value=>String(value??"").trim().toLowerCase();
+const emailClient=(db,firm,clientId)=>db.prepare(
+ "SELECT id,email FROM clients WHERE firm_id=? AND id=? AND archived_at IS NULL"
+).bind(firm,clientId).first();
+
+// The queued address is immutable envelope metadata; do not fall back to the
+// master email after a specifically selected contact is changed or removed.
+async function currentEmailRecipientMatches(db,firm,message,client){
+ const recipient=normalizedEmail(message.recipient);
+ if(!client||!validEmail(recipient))return false;
+ const current=message.contact_id
+  ?await db.prepare("SELECT email FROM client_contacts WHERE firm_id=? AND client_id=? AND id=? AND active=1")
+   .bind(firm,message.client_id,message.contact_id).first()
+  :client;
+ return Boolean(current&&normalizedEmail(current.email)===recipient);
+}
 
 /** All confirmed sends wait at least 30 seconds for undo. No automatic sending of drafts. */
 export async function handleDelivery(request,env,user,deps){
@@ -46,17 +63,15 @@ export async function handleDelivery(request,env,user,deps){
   }
   for(const msg of messages){
    if(!(await canReadClient(db,user,msg.client_id)))return fail("One or more clients are no longer accessible",409);
-   const active=await db.prepare("SELECT id FROM clients WHERE firm_id=? AND id=? AND archived_at IS NULL").bind(user.firm_id,msg.client_id).first();
+   const active=await emailClient(db,user.firm_id,msg.client_id);
    if(!active)return fail("A client was archived. Create a new draft.",409);
    if(batch.channel==="whatsapp"){
     const consent=msg.contact_id?await db.prepare("SELECT id,phone FROM client_contacts WHERE firm_id=? AND id=? AND client_id=? AND active=1 AND whatsapp_opt_in_at IS NOT NULL AND whatsapp_opt_in_source IS NOT NULL")
      .bind(user.firm_id,msg.contact_id,msg.client_id).first():null;
     if(!consent||!isPhoneMatch(consent.phone,msg.recipient))return fail("WhatsApp consent or recipient changed. Recreate the draft.",409);
     if(!Array.isArray(JSON.parse(msg.template_params||"null")))return fail("WhatsApp template variables are missing",409);
-   }else{
-    const client=await db.prepare("SELECT email FROM clients WHERE firm_id=? AND id=?").bind(user.firm_id,msg.client_id).first();
-    const contact=msg.contact_id?await db.prepare("SELECT email FROM client_contacts WHERE firm_id=? AND id=? AND client_id=? AND active=1").bind(user.firm_id,msg.contact_id,msg.client_id).first():null;
-    if((contact?.email||client?.email||"").toLowerCase()!==msg.recipient.toLowerCase())return fail("Email recipient changed. Recreate draft.",409);
+   }else if(!await currentEmailRecipientMatches(db,user.firm_id,msg,active)){
+    return fail("Email recipient changed. Recreate the draft.",409);
    }
   }
   let sendAt=plusMinutes(0.5);
@@ -92,8 +107,10 @@ export async function handleDelivery(request,env,user,deps){
   if(!providerReady(env,batch.channel,user.firm_id))return fail("Delivery integration is unavailable",503);
   const data=await bodyJSON(request),messageId=clean(data.message_id,100);
   if(!identifiers.test(messageId))return fail("Choose one failed message",400);
-  const message=await db.prepare("SELECT id,status,client_id FROM messages WHERE firm_id=? AND batch_id=? AND id=?").bind(user.firm_id,bid,messageId).first();
+  const message=await db.prepare("SELECT id,status,client_id,contact_id,recipient FROM messages WHERE firm_id=? AND batch_id=? AND id=?").bind(user.firm_id,bid,messageId).first();
   if(!message||message.status!=="failed"||!(await canReadClient(db,user,message.client_id)))return fail("Failed message not found",404);
+  if(batch.channel==="email"&&!await currentEmailRecipientMatches(db,user.firm_id,message,await emailClient(db,user.firm_id,message.client_id)))
+   return fail("Email recipient changed. Recreate the draft.",409);
   const at=iso(),scheduled=plusMinutes(.5);
   await db.batch([
    db.prepare("UPDATE messages SET status='queued',error=NULL,next_attempt_at=?,lease_until=NULL,last_status_at=?,send_attempts=0 WHERE firm_id=? AND id=? AND status='failed'")
@@ -123,16 +140,18 @@ export async function drainDeliveryQueue(env,limit=15){
    .bind(lease,row.firm_id,row.id,at).run();
   if(Number(claimed.meta?.changes||0)!==1)continue;
   processed.processed++;
-  const client=await db.prepare("SELECT id FROM clients WHERE firm_id=? AND id=? AND archived_at IS NULL").bind(row.firm_id,row.client_id).first();
+  const client=await emailClient(db,row.firm_id,row.client_id);
   let allowed=Boolean(client);
-  if(allowed&&row.channel==="whatsapp"){
+  if(allowed&&row.channel==="email"){
+   allowed=await currentEmailRecipientMatches(db,row.firm_id,row,client);
+  }else if(allowed&&row.channel==="whatsapp"){
    const consent=await db.prepare("SELECT phone FROM client_contacts WHERE firm_id=? AND id=? AND client_id=? AND active=1 AND whatsapp_opt_in_at IS NOT NULL")
     .bind(row.firm_id,row.contact_id,row.client_id).first();
    allowed=Boolean(consent&&isPhoneMatch(consent.phone,row.recipient));
   }
   if(!allowed){
    await db.prepare("UPDATE messages SET status='failed',error=?,lease_until=NULL,last_status_at=? WHERE id=? AND firm_id=?")
-    .bind("Recipient invalid, archived or opted out",nowISO(),row.id,row.firm_id).run();
+    .bind(row.channel==="email"?"Email recipient changed or is no longer active. Recreate the draft.":"Recipient invalid, archived or opted out",nowISO(),row.id,row.firm_id).run();
    processed.failed++;continue;
   }
   const template=row.channel==="whatsapp"?await db.prepare("SELECT approval_status,provider_template_id,language_code FROM message_templates WHERE firm_id=? AND id=? AND active=1")

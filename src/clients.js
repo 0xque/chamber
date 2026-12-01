@@ -30,8 +30,12 @@ export async function handleClientMaster(request,env,user,deps){
   })),gstins});
  }
 
- if(!privileged||!(await canManageClient(db,user,cid)))return fail("Insufficient permission",403);
- if(client.archived_at&&action!=="profile")return fail("Archived client cannot be changed",409);
+ if(!canManageClient(user,client))return fail("Insufficient permission",403);
+ // Recheck ownership in each modifying statement in case the principal reassigns
+ // the client while a manager request is being processed.
+ const managerScope=user.role==="manager";
+ const writeScope="firm_id=? AND id=? AND archived_at IS NULL"+(managerScope?" AND manager_id=?":"");
+ const writeArgs=managerScope?[user.firm_id,cid,user.id]:[user.firm_id,cid];
 
  if(!action&&method==="PATCH"){
   const data=await bodyJSON(request);
@@ -44,7 +48,8 @@ export async function handleClientMaster(request,env,user,deps){
   const notes=data.notes===undefined?client.notes:clean(data.notes,1000);
   const code=data.code===undefined?client.code:clean(data.code,40).toUpperCase();
   const group=data.client_group===undefined?client.client_group:clean(data.client_group,120);
-  const manager=user.role==="manager"?user.id:(data.manager_id===undefined?client.manager_id:clean(data.manager_id,100));
+  const changeManager=!managerScope&&data.manager_id!==undefined;
+  const manager=changeManager?clean(data.manager_id,100):client.manager_id;
   if(!name||!category||(pan&&!validPan(pan))||(gstin&&!validGstin(gstin))||
     (email&&!validEmail(email))||!validClientPhone(phone)||!/^[-A-Z0-9_]*$/.test(code||""))
    return fail("Check client name, PAN, GSTIN, email, phone and client code");
@@ -55,11 +60,12 @@ export async function handleClientMaster(request,env,user,deps){
    .bind(user.firm_id,cid,pan||"",pan||"",gstin||"",gstin||"",code||"",code||"").first();
   if(duplicates)return fail("Another client already uses this PAN, GSTIN or code",409);
   try{
-   await db.batch([
-    db.prepare("UPDATE clients SET name=?,category=?,pan=?,gstin=?,email=?,phone=?,notes=?,code=?,client_group=?,manager_id=?,updated_at=? WHERE firm_id=? AND id=?")
-     .bind(name,category,pan||null,gstin||null,email||null,phone||null,notes||null,code||null,group||null,manager||null,iso(),user.firm_id,cid),
-    await audit(db,user,"updated","client",cid,{fields:Object.keys(data).filter(x=>!["pan","gstin","notes"].includes(x))})
+   const [change]=await db.batch([
+    db.prepare("UPDATE clients SET name=?,category=?,pan=?,gstin=?,email=?,phone=?,notes=?,code=?,client_group=?,manager_id=CASE WHEN ? THEN ? ELSE manager_id END,updated_at=? WHERE "+writeScope)
+     .bind(name,category,pan||null,gstin||null,email||null,phone||null,notes||null,code||null,group||null,Number(changeManager),manager||null,iso(),...writeArgs),
+    await audit(db,user,"updated","client",cid,{fields:Object.keys(data).filter(x=>!["pan","gstin","notes"].includes(x)&&(changeManager||x!=="manager_id"))},true)
    ]);
+   if(!change.meta.changes)return fail("Client access changed. Refresh the client before editing.",409);
   }catch(e){if(/UNIQUE|constraint failed/.test(String(e)))return fail("Duplicate client code",409);throw e;}
   return output({ok:true});
  }
@@ -67,11 +73,13 @@ export async function handleClientMaster(request,env,user,deps){
  if(action==="archive"&&method==="POST"){
   const active=(await db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE firm_id=? AND client_id=? AND status!='done'").bind(user.firm_id,cid).first()).n;
   if(active)return fail("Complete or reassign open work before archiving this client",409);
-  await db.batch([
-   db.prepare("UPDATE clients SET archived_at=?,updated_at=? WHERE firm_id=? AND id=?").bind(iso(),iso(),user.firm_id,cid),
-   await audit(db,user,"archived","client",cid)
+  const at=iso();
+  const [change]=await db.batch([
+   db.prepare("UPDATE clients SET archived_at=?,updated_at=? WHERE "+writeScope+" AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.firm_id=clients.firm_id AND t.client_id=clients.id AND t.status!='done')")
+    .bind(at,at,...writeArgs),
+   await audit(db,user,"archived","client",cid,{},true)
   ]);
-  return output({ok:true});
+  return change.meta.changes?output({ok:true}):fail("Client or open work changed. Refresh before archiving.",409);
  }
 
  if(action==="contacts"&&method==="POST"){
@@ -86,12 +94,12 @@ export async function handleClientMaster(request,env,user,deps){
    .bind(user.firm_id,cid,email,email,phone,phone).first();
   if(dup)return fail("Duplicate contact email or phone for client",409);
   const at=iso(),contactId=id();
-  await db.batch([
-   db.prepare("INSERT INTO client_contacts(id,firm_id,client_id,name,title,phone,email,preferred_channel,whatsapp_opt_in_source,whatsapp_opt_in_at,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?)")
-    .bind(contactId,user.firm_id,cid,name,title||null,phone||null,email||null,channel,consent?source:null,consent?at:null,at,at),
-   await audit(db,user,"created","client_contact",contactId,{client_id:cid,preferred_channel:channel,whatsapp_opt_in:consent})
+  const [change]=await db.batch([
+   db.prepare("INSERT INTO client_contacts(id,firm_id,client_id,name,title,phone,email,preferred_channel,whatsapp_opt_in_source,whatsapp_opt_in_at,active,created_at,updated_at) SELECT ?,firm_id,id,?,?,?,?,?,?,?,1,?,? FROM clients WHERE "+writeScope)
+    .bind(contactId,name,title||null,phone||null,email||null,channel,consent?source:null,consent?at:null,at,at,...writeArgs),
+   await audit(db,user,"created","client_contact",contactId,{client_id:cid,preferred_channel:channel,whatsapp_opt_in:consent},true)
   ]);
-  return output({id:contactId},201);
+  return change.meta.changes?output({id:contactId},201):fail("Client access changed. Refresh before adding a contact.",409);
  }
 
  if(action==="gstins"&&method==="POST"){
@@ -102,11 +110,12 @@ export async function handleClientMaster(request,env,user,deps){
   if(duplicate)return fail("This GSTIN is already registered to a client",409);
   const gstId=id();
   try{
-   await db.batch([
-    db.prepare("INSERT INTO client_gstins(id,firm_id,client_id,gstin,state_code,created_at) VALUES(?,?,?,?,?,?)")
-     .bind(gstId,user.firm_id,cid,gstin,gstin.slice(0,2),iso()),
-    await audit(db,user,"created","client_gstin",gstId,{client_id:cid,state_code:gstin.slice(0,2)})
+   const [change]=await db.batch([
+    db.prepare("INSERT INTO client_gstins(id,firm_id,client_id,gstin,state_code,created_at) SELECT ?,firm_id,id,?,?,? FROM clients WHERE "+writeScope)
+     .bind(gstId,gstin,gstin.slice(0,2),iso(),...writeArgs),
+    await audit(db,user,"created","client_gstin",gstId,{client_id:cid,state_code:gstin.slice(0,2)},true)
    ]);
+   if(!change.meta.changes)return fail("Client access changed. Refresh before adding a registration.",409);
   }catch(e){if(/UNIQUE|constraint failed/.test(String(e)))return fail("GSTIN already registered",409);throw e;}
   return output({id:gstId},201);
  }

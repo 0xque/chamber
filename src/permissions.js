@@ -20,9 +20,10 @@ export async function canReadClient(db,user,clientId){
   .bind(user.firm_id,clientId,...scope.args).first();
  return !!row;
 }
-export async function canManageClient(db,user,clientId){
- if(user.role!=="principal"&&user.role!=="manager")return false;
- return canReadClient(db,user,clientId);
+// Inferred visibility from an assignment is not authority to change client master data.
+export function canManageClient(user,client){
+ if(!client||client.firm_id!==user.firm_id||client.archived_at!==null)return false;
+ return user.role==="principal"||(user.role==="manager"&&client.manager_id===user.id);
 }
 export async function validClientManager(db,firmId,managerId){
  if(!managerId)return true;

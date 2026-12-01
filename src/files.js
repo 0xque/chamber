@@ -1,3 +1,4 @@
+import {readBoundedText,RequestBodyError} from "./request-body.js";
 import {canReadClient} from "./permissions.js";
 const MAX_BYTES=15*1024*1024;
 const TYPES={
@@ -98,8 +99,7 @@ export async function scanCallback(request,env){
  const token=request.headers.get("X-Scanner-Token")||"";
  if(!env.FILE_SCAN_SECRET||!equal(token,env.FILE_SCAN_SECRET))return respond({error:"Unauthorized"},403);
  if(!env.DB||!env.FILES)return respond({error:"Storage unavailable"},503);
- const raw=await request.text();
- if(raw.length>2048)return respond({error:"Request too large"},413);
+ let raw;try{raw=await readBoundedText(request,2048)}catch(error){return error instanceof RequestBodyError ? respond({error:error.message},error.status) : respond({error:"Unreadable request"},400)}
  let data;try{data=JSON.parse(raw)}catch{return respond({error:"Invalid JSON"},400)}
  if(!/^[a-f0-9-]{36}$/.test(data.id||"")||!["clean","infected","failed"].includes(data.status)||!/^[a-f0-9]{64}$/.test(data.sha256||""))
   return respond({error:"Invalid scan result"},400);
@@ -107,17 +107,25 @@ export async function scanCallback(request,env){
  if(!file)return respond({error:"File not found"},404);
  if(!equal(data.sha256,file.sha256))return respond({error:"SHA-256 mismatch"},409);
  if(file.scan_status!=="pending")return respond({error:"File already scanned"},409);
- const at=new Date().toISOString(),updates=[
-  env.DB.prepare("UPDATE stored_documents SET scan_status=?,scanned_at=? WHERE id=? AND scan_status='pending'")
-   .bind(data.status,at,file.id),
-  env.DB.prepare("INSERT INTO activity(id,firm_id,actor_id,event,entity_type,entity_id,details,at) VALUES(?,?,?,?,?,?,?,?)")
-   .bind(crypto.randomUUID(),file.firm_id,null,"scanned","stored_document",file.id,JSON.stringify({status:data.status}),at)
+ const at=new Date().toISOString(),eventId=crypto.randomUUID(),updates=[
+  env.DB.prepare("UPDATE stored_documents SET scan_status=?,scanned_at=? WHERE id=? AND firm_id=? AND sha256=? AND scan_status='pending'")
+   .bind(data.status,at,file.id,file.firm_id,data.sha256),
+  env.DB.prepare("INSERT INTO activity(id,firm_id,actor_id,event,entity_type,entity_id,details,at) SELECT ?,?,NULL,'scanned','stored_document',?,?,? WHERE changes()=1")
+   .bind(eventId,file.firm_id,file.id,JSON.stringify({status:data.status}),at)
  ];
  if(data.status==="clean"){
-  updates.push(env.DB.prepare("UPDATE documents SET status=CASE WHEN status IN ('verified','not_applicable') THEN status ELSE 'received' END,received_at=COALESCE(received_at,?),received_via=COALESCE(received_via,?),updated_at=? WHERE id=? AND firm_id=?")
-   .bind(at,file.uploaded_via==="portal"?"portal":"upload",at,file.requirement_id,file.firm_id));
+  updates.push(env.DB.prepare("UPDATE documents SET status=CASE WHEN status IN ('verified','not_applicable') THEN status ELSE 'received' END,received_at=COALESCE(received_at,?),received_via=COALESCE(received_via,?),updated_at=? WHERE id=? AND firm_id=? AND EXISTS(SELECT 1 FROM activity WHERE firm_id=? AND id=?)")
+   .bind(at,file.uploaded_via==="portal"?"portal":"upload",at,file.requirement_id,file.firm_id,file.firm_id,eventId));
  }
- await env.DB.batch(updates);
- if(data.status==="infected")await env.FILES.delete(file.storage_key);
+ const [verdict]=await env.DB.batch(updates);
+ if(verdict.meta.changes!==1)return respond({error:"File already scanned or changed"},409);
+ if(data.status==="infected"){
+  try{await env.FILES.delete(file.storage_key)}
+  catch{
+   // The database status already prevents access; flag storage cleanup separately.
+   console.error("Chamber infected file remains quarantined; storage cleanup required");
+   return respond({ok:true,status:data.status,cleanup_pending:true});
+  }
+ }
  return respond({ok:true,status:data.status});
 }

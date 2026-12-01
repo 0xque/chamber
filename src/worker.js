@@ -1,3 +1,4 @@
+import { readBoundedText, RequestBodyError } from "./request-body.js";
 import { clean, validEmail, safeStatus, statusForRole, csvCell } from "./validation.js";
 import { validCalendarDate, shiftCalendarDays } from "./domain.js";
 import { handleWorkflow } from "./tracker.js";
@@ -58,10 +59,8 @@ function equalConstant(a, b) {
   return v === 0;
 }
 async function bodyJSON(request) {
-  if (Number(request.headers.get("Content-Length") || 0) > 32768) throw Error("Request too large");
   if (!(request.headers.get("Content-Type") || "").includes("application/json")) throw Error("JSON content type required");
-  const text = await request.text();
-  if (text.length > 32768) throw Error("Request too large");
+  const text = await readBoundedText(request, 32768);
   const parsed = JSON.parse(text);
   if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw Error("Expected an object");
   return parsed;
@@ -595,8 +594,9 @@ async function api(request,env) {
     if(docMatch&&method==="PATCH") return handleUpdateDocument(docMatch[1],await bodyJSON(request),env,user);
     return fail("Not found",404);
   } catch(e) {
-    if(e instanceof SyntaxError || /Request too large|JSON content type required|Expected an object/.test(String(e.message))) return fail("Invalid JSON request: "+e.message,400);
-    console.error("Chamber API error",e?.message || "unknown");
+    if(e instanceof RequestBodyError) return fail(e.message,e.status);
+    if(e instanceof SyntaxError || /JSON content type required|Expected an object/.test(String(e?.message))) return fail("Invalid JSON request",400);
+    console.error("Chamber API error");
     return fail("Server error",500);
   }
 }
@@ -625,7 +625,14 @@ export default {
     if(["/api/portal/start","/api/portal/verify","/api/portal/checklist","/api/portal/upload"].includes(path))
       return handlePublicPortal(request,env);
     if(path.startsWith("/api/")){
-      const response=await api(request,env);
+      let response;
+      try { response = await api(request,env); }
+      catch (error) {
+        if (error instanceof RequestBodyError) return fail(error.message,error.status);
+        if (error instanceof SyntaxError || /JSON content type required|Expected an object/.test(String(error?.message))) return fail("Invalid JSON request",400);
+        console.error("Chamber API error");
+        return fail("Server error",500);
+      }
       if(response.status===403&&env.DB){
         try{
           const actor=await sessionFor(request,env.DB);
@@ -641,9 +648,10 @@ export default {
     const response=await env.ASSETS.fetch(request);
     const headers=new Headers(response.headers);
     headers.set("X-Content-Type-Options","nosniff");
-    headers.set("Referrer-Policy","strict-origin-when-cross-origin");
+    headers.set("Referrer-Policy","no-referrer");
+    headers.set("Permissions-Policy","camera=(), microphone=(), geolocation=()");
     headers.set("X-Frame-Options","DENY");
-    headers.set("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    headers.set("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
   }
 };
