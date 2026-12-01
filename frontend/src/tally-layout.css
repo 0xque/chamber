@@ -116,3 +116,13 @@
 .tp-voucher-preview{padding:6px 8px;margin-top:8px;font-size:12px;line-height:1.5}
 .tp-voucher-preview p{margin:2px 0 0}
 .tp-voucher-foot{font-size:12px;margin:8px 0;color:var(--tp-toolbar-dark)}
+
+.tp-firm-desk{width:100%;margin:14px auto 0;max-width:1100px}
+.tp-firm-desk .toolbar,.tp-firm-desk .tp-subnote,.tp-firm-desk .alert{margin:8px}
+.tp-desk-search{display:flex;gap:6px;flex-wrap:wrap}
+.tp-firm-desk .tp-panel-title{margin:0}
+.tp-firm-desk button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+
+.tp-desk-record{width:100%;max-width:960px;margin:0 auto}
+.tp-desk-record .board-detail{width:100%}
+.tp-desk-record .stats-line{flex-wrap:wrap}

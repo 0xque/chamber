@@ -3,6 +3,7 @@ import { validCalendarDate, shiftCalendarDays } from "./domain.js";
 import { handleWorkflow } from "./tracker.js";
 import { handleClientMaster } from "./clients.js";
 import { handleWork } from "./work.js";
+import { handleDesk } from "./desk.js";
 import { handleFilings } from "./filings.js";
 import { handleImports } from "./imports.js";
 import { handleMessages } from "./messages.js";
@@ -86,9 +87,10 @@ async function sessionFor(request, db) {
   return row;
 }
 const SECURITY_ACTIONS=new Set(["signed_in","signed_out","exported","revoked","configured","disconnected","mfa_enrolled","mfa_verified","access_denied","sign_in_failed","viewed_sensitive","downloaded"]);
-async function audit(db,user,event,entityType,entityId,details={}){
+async function audit(db,user,event,entityType,entityId,details={},onlyIfChanged=false){
   const eventClass=SECURITY_ACTIONS.has(event)?"security":"work";
-  return db.prepare("INSERT INTO activity (id,firm_id,actor_id,event,entity_type,entity_id,details,at,event_class) VALUES (?,?,?,?,?,?,?,?,?)")
+  const values=onlyIfChanged?"SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1":"VALUES (?,?,?,?,?,?,?,?,?)";
+  return db.prepare("INSERT INTO activity (id,firm_id,actor_id,event,entity_type,entity_id,details,at,event_class) "+values)
     .bind(id(),user.firm_id,user.id,event,entityType,entityId,JSON.stringify(details),iso(),eventClass);
 }
 async function handleSetup(request, env) {
@@ -212,6 +214,7 @@ async function handleCreateTask(data, env, user) {
   const client=await env.DB.prepare("SELECT id FROM clients WHERE firm_id=? AND id=?").bind(user.firm_id,clientId).first();
   if (!client || !title || !service || !(await canReadClient(env.DB,user,clientId))) return fail("Valid accessible client, title and service required");
   const assignee=clean(data.assignee_id,80), reviewer=clean(data.reviewer_id,80);
+  if(assignee&&assignee===reviewer)return fail("Choose a reviewer other than the assignee");
   if (!(await validateFirmUser(env.DB,user.firm_id,assignee)) || !(await validateFirmUser(env.DB,user.firm_id,reviewer))) return fail("Assignee or reviewer not found in firm");
   if(user.role==="manager"){
    for(const target of [assignee,reviewer]){
@@ -223,11 +226,12 @@ async function handleCreateTask(data, env, user) {
   }
   const due=clean(data.due_date,10);
   if (due && !validCalendarDate(due)) return fail("Due date must be a valid YYYY-MM-DD calendar date");
+  if(data.filing_required!==undefined&&typeof data.filing_required!=="boolean")return fail("Filing requirement must be true or false");
   const taskId=id(), at=iso();
   const priority=["low","medium","high"].includes(data.priority)?data.priority:"medium";
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO tasks(id,firm_id,client_id,title,service,period,due_date,ask_by_date,assignee_id,reviewer_id,priority,status,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-      .bind(taskId,user.firm_id,clientId,title,service,clean(data.period,60),due||null,due?shiftCalendarDays(due,-10):null,assignee||null,reviewer||null,priority,"todo",clean(data.notes,2000),at,at),
+    env.DB.prepare("INSERT INTO tasks(id,firm_id,client_id,title,service,period,due_date,ask_by_date,assignee_id,reviewer_id,priority,status,notes,created_at,updated_at,filing_required) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(taskId,user.firm_id,clientId,title,service,clean(data.period,60),due||null,due?shiftCalendarDays(due,-10):null,assignee||null,reviewer||null,priority,"todo",clean(data.notes,2000),at,at,data.filing_required?1:0),
     env.DB.prepare("INSERT INTO task_events(id,firm_id,task_id,actor_id,from_status,to_status,at) VALUES(?,?,?,?,?,?,?)")
       .bind(id(),user.firm_id,taskId,user.id,null,"todo",at),
     await audit(env.DB,user,"created","task",taskId,{client_id:clientId})
@@ -241,9 +245,11 @@ async function handleUpdateTask(taskId, data, env, user) {
   if (!isPrivileged(user) && (previous.assignee_id!==user.id || previous.status==="done")) return fail("Insufficient permission",403);
   const status=data.status===undefined?previous.status:safeStatus(data.status);
   if (!status || !statusForRole(user.role,status)) return fail("Status not permitted");
+  if(previous.status==="done"&&status!=="done"&&previous.filing_required)return fail("Completed filing work requires its recorded filing history",409);
   if(status==="done"&&previous.status!=="done")return fail("Submit for review and use the reviewer approval action to complete work",409);
   if(previous.status==="review"&&status!=="review")return fail("Use the reviewer decision to return work",409);
-  if(status==="review"&&previous.status!=="review"){
+  const submitting=status==="review"&&previous.status!=="review";
+  if(submitting){
     const [pending,running]=await Promise.all([
       env.DB.prepare("SELECT COUNT(*) AS count FROM documents WHERE firm_id=? AND task_id=? AND status NOT IN ('received','verified','not_applicable')").bind(user.firm_id,taskId).first(),
       env.DB.prepare("SELECT id FROM time_entries WHERE firm_id=? AND task_id=? AND stopped_at IS NULL LIMIT 1").bind(user.firm_id,taskId).first()
@@ -252,6 +258,8 @@ async function handleUpdateTask(taskId, data, env, user) {
     if(running)return fail("Stop running work timers before submitting for review",409);
   }
   const assignee=isPrivileged(user) && data.assignee_id!==undefined?clean(data.assignee_id,80):previous.assignee_id;
+  if(assignee&&assignee===previous.reviewer_id&&assignee!==previous.assignee_id)return fail("Choose a reviewer other than the assignee");
+  if(["review","done"].includes(previous.status)&&(assignee||null)!==previous.assignee_id)return fail("Return work to preparation before changing its assignee",409);
   if (!(await validateFirmUser(env.DB,user.firm_id,assignee))) return fail("Assignee not found in firm");
   if(user.role==="manager"&&assignee){
    const teammate=await env.DB.prepare("SELECT id FROM users WHERE firm_id=? AND id=? AND (id=? OR manager_id=?) AND active=1")
@@ -261,14 +269,16 @@ async function handleUpdateTask(taskId, data, env, user) {
   const notes=data.notes===undefined?previous.notes:clean(data.notes,2000);
   const at=iso();
   const completed=status==="done"?(previous.completed_at||at):null;
-  await env.DB.batch([
-    env.DB.prepare("UPDATE tasks SET status=?,assignee_id=?,notes=?,updated_at=?,completed_at=?,completed_by=? WHERE id=? AND firm_id=?")
-      .bind(status,assignee||null,notes,at,completed,status==="done"?(previous.completed_by||user.id):null,taskId,user.firm_id),
-    env.DB.prepare("INSERT INTO task_events(id,firm_id,task_id,actor_id,from_status,to_status,note,at) VALUES(?,?,?,?,?,?,?,?)")
+  const ready=submitting?` AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.firm_id=tasks.firm_id AND d.task_id=tasks.id
+   AND d.status NOT IN ('received','verified','not_applicable')) AND NOT EXISTS (SELECT 1 FROM time_entries te WHERE te.firm_id=tasks.firm_id AND te.task_id=tasks.id AND te.stopped_at IS NULL)`:"";
+  const [change]=await env.DB.batch([
+    env.DB.prepare("UPDATE tasks SET status=?,assignee_id=?,notes=?,updated_at=?,completed_at=?,completed_by=?,submitted_by=? WHERE id=? AND firm_id=? AND status=? AND updated_at=?"+ready)
+      .bind(status,assignee||null,notes,at,completed,status==="done"?(previous.completed_by||user.id):null,submitting?user.id:previous.submitted_by,taskId,user.firm_id,previous.status,previous.updated_at),
+    env.DB.prepare("INSERT INTO task_events(id,firm_id,task_id,actor_id,from_status,to_status,note,at) SELECT ?,?,?,?,?,?,?,? WHERE changes()=1")
       .bind(id(),user.firm_id,taskId,user.id,previous.status,status,assignee!==previous.assignee_id?"Assignee changed":null,at),
-    await audit(env.DB,user,"updated","task",taskId,{from:previous.status,to:status,assignee_changed:assignee!==previous.assignee_id})
+    await audit(env.DB,user,"updated","task",taskId,{from:previous.status,to:status,assignee_changed:assignee!==previous.assignee_id},true)
   ]);
-  return output({ ok:true });
+  return change.meta.changes?output({ok:true}):fail("Assignment or documents changed. Refresh and try again.",409);
 }
 async function loadTaskForDocument(db,user,taskId) {
   const task=await db.prepare("SELECT id,client_id,assignee_id FROM tasks WHERE id=? AND firm_id=?").bind(taskId,user.firm_id).first();
@@ -477,6 +487,7 @@ async function api(request,env) {
       ]);
       return output({ok:true},200,{"Set-Cookie":"chamber_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"});
     }
+    if(method==="GET"&&(path==="/api/desk"||path.startsWith("/api/desk/"))) return handleDesk(request,env.DB,user,{output,fail,clean});
     if(path==="/api/bootstrap"&&method==="GET") return bootstrap(env.DB,user);
     if(path.startsWith("/api/security/"))return handleSecurity(request,env,user,{output,fail,clean});
     if(path==="/api/onboarding"||path==="/api/onboarding/profile")return handleOnboarding(request,env,user,{output,fail,clean,audit,iso,bodyJSON,validEmail});

@@ -1,5 +1,5 @@
 import { validCalendarDate, validMonth, sequenceMonths, shiftCalendarDays, trackerCellState } from "./domain.js";
-import {clientScope,canReadClient} from "./permissions.js";
+import {clientScope,canReadClient,canReadAssignedReview} from "./permissions.js";
 
 // Permission and audit primitives are passed from the authenticated Worker entrypoint.
 export async function handleWorkflow(request, env, user, deps) {
@@ -137,8 +137,11 @@ export async function handleWorkflow(request, env, user, deps) {
  const history=path.match(/^\/api\/tasks\/([a-f0-9-]+)\/history$/);
  if(history&&method==="GET") {
   const task=await db.prepare("SELECT id,client_id,assignee_id FROM tasks WHERE firm_id=? AND id=?").bind(user.firm_id,history[1]).first();
-  if(!task||!(await canReadClient(db,user,task.client_id)))return fail("Task not found",404);
-  if(user.role==="staff"&&task.assignee_id!==user.id)return fail("Insufficient permission",403);
+  if(!task)return fail("Task not found",404);
+  if(!(await canReadAssignedReview(db,user,task.id))){
+   if(!(await canReadClient(db,user,task.client_id)))return fail("Task not found",404);
+   if(user.role==="staff"&&task.assignee_id!==user.id)return fail("Insufficient permission",403);
+  }
   const events=(await db.prepare("SELECT e.id,e.from_status,e.to_status,e.note,e.at,u.name AS actor_name FROM task_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.firm_id=? AND e.task_id=? ORDER BY e.at DESC")
    .bind(user.firm_id,task.id).all()).results;
   return output({events});

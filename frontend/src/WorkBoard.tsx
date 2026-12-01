@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import FilingEvidence from "./FilingEvidence";
+import {StatusBadge} from "./components";
+import type {AssignmentDetail} from "./FirmDesk";
 import PortalNotifications from "./PortalNotifications";
 import { Check, CheckCheck, ClipboardList, Clock, MessageSquare, Play, Square, UserRound, X } from "lucide-react";
-import { addTaskComment, assignTask, getTaskComments, getTaskHistory, getTaskTime, getWorkload, patchTask, reviewTask, toggleTaskTimer } from "./api";
+import { addTaskComment, assignTask, getTaskComments, getTaskHistory, getTaskTime, getWorkload, patchTask, patchDocument, createRecord, reviewTask, toggleTaskTimer } from "./api";
 import type { Task, TaskComment, TaskHistoryEvent, TimerEntry, WorkloadMember, Workspace } from "./types";
 
 type Mode="board"|"myday";
@@ -16,6 +19,7 @@ const lanes:{id:Lane;title:string;description:string}[]=[
 const date=(s?:string|null)=>!s?"—":new Date(s.length===10?s+"T12:00:00":s).toLocaleDateString("en-IN",{day:"numeric",month:"short"});
 const fmt=(s:string)=>s.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase());
 const today=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const stageLabel=(status:string)=>status==="done"?"Completed":status==="review"?"In review":fmt(status);
 function whichLane(t:Task):Lane{
  if(t.status==="done")return "done";
  if(t.status==="review")return "review";
@@ -23,8 +27,8 @@ function whichLane(t:Task):Lane{
  if(!t.assignee_id)return "unassigned";
  return "assigned";
 }
-export default function WorkBoard({workspace,preview,mode,onRefresh,initialTaskId=null}:{
- workspace:Workspace;preview:boolean;mode:Mode;onRefresh:()=>Promise<void>;initialTaskId?:string|null
+export default function WorkBoard({workspace,preview,mode,onRefresh,initialTaskId=null,deskDetail,onClose}:{
+ workspace:Workspace;preview:boolean;mode:Mode;onRefresh:()=>Promise<void>;initialTaskId?:string|null;deskDetail?:AssignmentDetail;onClose?:()=>void
 }){
  const privileged=workspace.user.role==="principal"||workspace.user.role==="manager";
  const [activeId,setActiveId]=useState<string|null>(initialTaskId);
@@ -42,7 +46,9 @@ export default function WorkBoard({workspace,preview,mode,onRefresh,initialTaskI
  const [error,setError]=useState("");
  const [message,setMessage]=useState("");
  const [refresh,setRefresh]=useState(0);
- const current=workspace.tasks.find(t=>t.id===activeId);
+ const current=deskDetail?.assignment??workspace.tasks.find(t=>t.id===activeId);
+ const [documentName,setDocumentName]=useState("");
+ const canEditDocuments=current?.status!=="done"&&(privileged||current?.assignee_id===workspace.user.id);
  const tasks=useMemo(()=>workspace.tasks.filter(t=>mode==="board"||t.assignee_id===workspace.user.id),[workspace,mode]);
  const fullName=(id:string|null)=>workspace.staff.find(u=>u.id===id)?.name||"Unassigned";
  const clientName=(id:string)=>workspace.clients.find(c=>c.id===id)?.name||"Unknown client";
@@ -54,13 +60,13 @@ export default function WorkBoard({workspace,preview,mode,onRefresh,initialTaskI
  const workloadFor=(id:string|null)=>workload.find(m=>m.id===id);
  useEffect(()=>{
   let alive=true;
-  if(preview||!privileged||mode!=="board")return;
+  if(preview||!privileged||mode!=="board"||deskDetail)return;
   void getWorkload().then(r=>{if(alive)setWorkload(r.members)}).catch(e=>{if(alive)setError(String(e))});
   return()=>{alive=false};
- },[preview,privileged,mode,refresh]);
+ },[preview,privileged,mode,refresh,deskDetail]);
  useEffect(()=>{
   let alive=true;setError("");
-  const t=workspace.tasks.find(t=>t.id===activeId);
+  const t=current;
   if(!t){setHistory([]);setComments([]);setTime([]);return}
   setAssignTo(t.assignee_id??"");setReviewer(t.reviewer_id??"");setAssignOpen(false);
   if(preview){setHistory([]);setComments([]);setTime([]);return}
@@ -68,7 +74,7 @@ export default function WorkBoard({workspace,preview,mode,onRefresh,initialTaskI
    .then(([c,h,tm])=>{if(alive){setComments(c.comments);setHistory(h.events);setTime(tm.entries)}})
    .catch(e=>{if(alive)setError(String(e))});
   return()=>{alive=false};
- },[activeId,workspace,preview,refresh]);
+ },[current,preview,refresh]);
  async function doAction(action:()=>Promise<unknown>,success:string){
   if(preview)return;
   setBusy(true);setError("");setMessage("");
@@ -92,10 +98,10 @@ export default function WorkBoard({workspace,preview,mode,onRefresh,initialTaskI
  }
  const outstanding=tasks.filter(t=>t.status!=="done").length;
  return <section className="board-screen">
-  <div className="board-heading"><div><h1>{mode==="myday"?"My Day":"Work Board"}</h1>
+  {!deskDetail&&<div className="board-heading"><div><h1>{mode==="myday"?"My Day":"Work Board"}</h1>
    <p>{mode==="myday"?"Your assigned work, reviews and recorded time":"Assign, review and follow up on all firm work"}</p></div>
    <div><strong>{outstanding}</strong><span> open assignments</span></div>
-  </div>
+  </div>}
   {preview&&<div className="board-banner">Fictional, read-only example. Changes are disabled.</div>}
   {error&&<div className="alert" role="alert">{error}</div>}
   {message&&<div className="board-banner" role="status">{message}</div>}
@@ -112,8 +118,8 @@ export default function WorkBoard({workspace,preview,mode,onRefresh,initialTaskI
    <span>{checked.length} selected</span><button onClick={()=>{setAssignOpen(true);setActiveId(checked[0])}} disabled={preview}>Assign selected</button>
    <button onClick={()=>setChecked([])}>Clear</button>
   </div>}
-  <div className="board-layout">
-   <div className="board-lanes" aria-label="Work status board">
+  <div className={deskDetail?"tp-desk-record":"board-layout"}>
+   {!deskDetail&&<div className="board-lanes" aria-label="Work status board">
     {visibleLanes.map(lane=><section key={lane.id} className="board-lane">
      <header><div><h2>{lane.title}</h2><p>{lane.description}</p></div><span>{laneItems(lane.id).length}</span></header>
      <div className="board-cards">
@@ -129,22 +135,42 @@ export default function WorkBoard({workspace,preview,mode,onRefresh,initialTaskI
       </article>)}
      </div>
     </section>)}
-   </div>
+   </div>}
    {current&&<aside className="board-detail" aria-label="Assignment details">
-    <header><div><span>ASSIGNMENT</span><h2>{current.title}</h2><p>{clientName(current.client_id)} · {current.service}</p></div>
-     <button type="button" aria-label="Close" onClick={()=>{setActiveId(null);setAssignOpen(false)}}><X size={17}/></button></header>
+    <header><div><span>ASSIGNMENT</span><h2>{current.title}</h2><p>{deskDetail?.assignment.client_name??clientName(current.client_id)} · {current.service}</p></div>
+     <button type="button" aria-label="Close" onClick={()=>{if(onClose)onClose();else {setActiveId(null);setAssignOpen(false)}}}><X size={17}/></button></header>
     <dl className="board-meta">
-     <div><dt>Assigned to</dt><dd>{fullName(current.assignee_id)}</dd></div>
-     <div><dt>Reviewer</dt><dd>{fullName(current.reviewer_id)}</dd></div>
+     <div><dt>Assigned to</dt><dd>{deskDetail?deskDetail.assignment.assignee_name??"Unassigned":fullName(current.assignee_id)}</dd></div>
+     <div><dt>Reviewer</dt><dd>{deskDetail?deskDetail.assignment.reviewer_name??"Unassigned":fullName(current.reviewer_id)}</dd></div>
      <div><dt>Period</dt><dd>{current.period||"—"}</dd></div>
      <div><dt>Ask by</dt><dd>{date(current.ask_by_date)}</dd></div>
      <div><dt>Due</dt><dd>{date(current.due_date)}</dd></div>
-     <div><dt>Stage</dt><dd>{fmt(current.status)}</dd></div>
+     <div><dt>Stage</dt><dd>{stageLabel(current.status)}</dd></div>
     </dl>
-    {privileged&&<section className="board-section">
+    {deskDetail&&<section className="board-section" aria-label="Required documents">
+     <h3>Required documents</h3>
+     <p>Chase owner: <strong>{deskDetail.assignment.assignee_name??"Unassigned"}</strong></p>
+     {deskDetail.documents.length===0&&<p>No document requirements recorded.</p>}
+     {deskDetail.documents.map(document=><div className="stats-line" key={document.id}>
+      <strong>{document.name}</strong>
+      <StatusBadge status={document.status}/>
+      {canEditDocuments&&(privileged||!["verified","not_applicable"].includes(document.status))&&
+       <label>Update {document.name}<select value={document.status} disabled={busy} onChange={event=>void doAction(()=>patchDocument(document.id,event.target.value),"Document updated.")}>
+        {(privileged?["missing","requested","received","verified","rejected","not_applicable"]:["missing","requested","received","rejected"]).map(status=><option key={status} value={status}>{fmt(status)}</option>)}
+       </select></label>}
+     </div>)}
+     {canEditDocuments&&<form className="board-form" onSubmit={event=>{
+      event.preventDefault();
+      void doAction(async()=>{await createRecord("documents",{task_id:current.id,name:documentName});setDocumentName("")},"Requirement added.");
+     }}>
+      <label>Document name <input required maxLength={180} value={documentName} onChange={event=>setDocumentName(event.target.value)}/></label>
+      <button type="submit" className="tracker-btn" disabled={busy||!documentName.trim()}>Add requirement</button>
+     </form>}
+    </section>}
+    {privileged&&current.status!=="done"&&<section className="board-section">
      <button type="button" className="tracker-btn" onClick={()=>setAssignOpen(v=>!v)} disabled={preview}>Assign / change reviewer</button>
      {assignOpen&&<div className="board-form">
-      <label>Assignee <select value={assignTo} onChange={e=>setAssignTo(e.target.value)}>
+      <label>Assignee <select value={assignTo} disabled={["review","done"].includes(current.status)} onChange={e=>setAssignTo(e.target.value)}>
        <option value="">Unassigned</option>{workspace.staff.map(p=><option key={p.id} value={p.id}>{p.name} {workloadFor(p.id)?.load_percent&&workloadFor(p.id)!.load_percent>100?"(overloaded)":""}</option>)}
       </select></label>
       <label>Reviewer <select value={reviewer} onChange={e=>setReviewer(e.target.value)}>
@@ -155,14 +181,14 @@ export default function WorkBoard({workspace,preview,mode,onRefresh,initialTaskI
     </section>}
     {current.status!=="done"&&current.status!=="review"&&(privileged||current.assignee_id===workspace.user.id)&&<section className="board-section">
      <h3>Status</h3><div className="board-status-actions">
-      {(["todo","in_progress","waiting","blocked","review"] as const).map(status=><button key={status} disabled={busy||preview||current.status===status} onClick={()=>void doAction(()=>patchTask(current.id,status),"Status changed.")}>{fmt(status)}</button>)}
+      {(["todo","in_progress","waiting","blocked","review"] as const).map(status=><button key={status} disabled={busy||preview||current.status===status} onClick={()=>void doAction(()=>patchTask(current.id,status),"Status changed.")}>{status==="review"?"Submit for review":fmt(status)}</button>)}
      </div>
     </section>}
-    {current.status==="review"&&(privileged||current.reviewer_id===workspace.user.id)&&<section className="board-section">
+    {current.status==="review"&&(current.reviewer_id?current.reviewer_id===workspace.user.id:privileged)&&<section className="board-section">
      <h3><CheckCheck size={15}/> Reviewer decision</h3>
-     <textarea value={reviewNote} onChange={e=>setReviewNote(e.target.value)} rows={3} placeholder="Review note or reason for returning work"/>
+     <textarea aria-label="Review note" value={reviewNote} onChange={e=>setReviewNote(e.target.value)} rows={3} placeholder="Review note or reason for returning work"/>
      <div className="board-actions">
-      <button disabled={busy||preview||(current.assignee_id===workspace.user.id&&workspace.user.role!=="principal")} onClick={()=>void doAction(()=>reviewTask(current.id,"approve",reviewNote),"Task approved.")}><Check size={14}/> Approve</button>
+      <button disabled={busy||preview||(current.assignee_id===workspace.user.id)} onClick={()=>void doAction(()=>reviewTask(current.id,"approve",reviewNote),"Task approved.")}><Check size={14}/> Approve</button>
       <button disabled={busy||preview||!reviewNote.trim()} onClick={()=>void doAction(()=>reviewTask(current.id,"return",reviewNote),"Task returned.")}>Return for changes</button>
      </div>
     </section>}
@@ -174,11 +200,14 @@ export default function WorkBoard({workspace,preview,mode,onRefresh,initialTaskI
      </button>
      <small className="board-policy">Recorded entries: {time.filter(t=>t.stopped_at).length}</small>
     </section>}
+    {deskDetail&&privileged&&<FilingEvidence key={current.id} taskId={current.id} completed={current.status==="done"} onChange={()=>void onRefresh().catch(error=>setError(error.message))}/>}
     <section className="board-section">
      <h3><MessageSquare size={15}/> Comments</h3>
      {comments.length===0?<p className="board-policy">No comments yet.</p>:comments.map(c=><div className="board-comment" key={c.id}><strong>{c.author}</strong><small>{date(c.created_at)}</small><p>{c.body}</p></div>)}
+     {(!deskDetail||privileged||current.assignee_id===workspace.user.id||current.status!=="done")&&<>
      <textarea value={commentDraft} onChange={e=>setCommentDraft(e.target.value)} rows={2} placeholder="Add a work note…" disabled={preview}/>
      <button className="tracker-btn" disabled={preview||busy||!commentDraft.trim()} onClick={()=>void doAction(async()=>{await addTaskComment(current.id,commentDraft);setCommentDraft("")},"Comment added.")}>Add comment</button>
+     </>}
     </section>
     <section className="board-section">
      <h3><ClipboardList size={15}/> History</h3>

@@ -11,7 +11,7 @@ function otpCode(secret){
 }
 import { gstinCheckCharacter } from "../src/client-validation.js";
 
-const base = "http://127.0.0.1:8787";
+const base = process.env.CHAMBER_TEST_BASE || "http://127.0.0.1:8787";
 let principalCookie = "";
 async function call(path, method = "GET", data, cookie = principalCookie, extra = {}) {
   const headers = { ...extra };
@@ -53,13 +53,18 @@ assert.equal(ok(await call("/api/bootstrap")).clients.length, 0);
 const clientA = ok(await call("/api/clients","POST",{name:"Shah & Co.",category:"Partnership",email:"accounts@example.test"}));
 const clientB = ok(await call("/api/clients","POST",{name:"Hidden Client",category:"Business"}));
 const staff = ok(await call("/api/staff","POST",{name:"Aarav Kumar",email:"aarav@example.test",password:"strong-staff-password",role:"staff"}));
-const task = ok(await call("/api/tasks","POST",{client_id:clientA.id,title:"GST Return",service:"GST",period:"Oct 2026",due_date:"2026-11-20",assignee_id:staff.id,priority:"high"}));
+const task = ok(await call("/api/tasks","POST",{client_id:clientA.id,title:"GST Return",service:"GST",period:"Oct 2026",due_date:"2026-11-20",assignee_id:staff.id,priority:"high",filing_required:true}));
 const document = ok(await call("/api/documents","POST",{task_id:task.id,name:"Sales invoices"}));
 let snap = ok(await call("/api/bootstrap"));
 assert.equal(snap.clients.length, 2);
 assert.equal(snap.tasks.length, 1);
 assert.equal(snap.documents.length, 1);
 assert.equal(snap.tasks[0].status, "todo");
+assert.equal((await call("/api/desk","GET",undefined,"")).res.status,401);
+const chase=ok(await call("/api/desk?queue=chase")).items.find(item=>item.id===task.id);
+assert.equal(chase.assignee_name,"Aarav Kumar");
+assert.equal(chase.missing_count,1);
+assert.equal(ok(await call("/api/desk/"+task.id)).documents[0].id,document.id);
 
 const staffLogin = await call("/api/login","POST",{email:"aarav@example.test",password:"strong-staff-password"},"");
 ok(staffLogin);
@@ -74,6 +79,11 @@ const createdByStaff = await call("/api/clients","POST",{name:"Unauthorised"} ,s
 assert.equal(createdByStaff.res.status,403);
 ok(await call("/api/tasks/"+task.id,"PATCH",{status:"in_progress"},staffCookie));
 assert.equal((await call("/api/tasks/"+task.id,"PATCH",{status:"review"},staffCookie)).res.status,409);
+assert.equal((await call("/api/desk?queue=filing","GET",undefined,staffCookie)).res.status,403);
+const deskOnlyClient=ok(await call("/api/clients","POST",{name:"Desk-only fixture",category:"Business"}));
+const hiddenTask=ok(await call("/api/tasks","POST",{client_id:deskOnlyClient.id,title:"Private desk fixture",service:"Internal"}));
+assert.equal((await call("/api/desk/"+hiddenTask.id,"GET",undefined,staffCookie)).res.status,404);
+assert.ok(!ok(await call("/api/desk","GET",undefined,staffCookie)).items.some(item=>item.id===hiddenTask.id));
 const doneByStaff = await call("/api/tasks/"+task.id,"PATCH",{status:"done"},staffCookie);
 assert.notEqual(doneByStaff.res.status,200);
 const verifyByStaff = await call("/api/documents/"+document.id,"PATCH",{status:"verified"},staffCookie);
@@ -85,13 +95,31 @@ assert.equal((await call("/api/tasks/"+task.id,"PATCH",{status:"done"})).res.sta
 ok(await call("/api/tasks/"+task.id,"PATCH",{status:"review"},staffCookie));
 ok(await call("/api/tasks/"+task.id+"/review","POST",{decision:"approve"}));
 snap = ok(await call("/api/bootstrap"));
-assert.equal(snap.tasks[0].status,"done");
+assert.equal(snap.tasks.find(item=>item.id===task.id).status,"done");
 const filingData={kind:"return",reference:"TEST-ACK-001",filed_on:"2026-01-01",evidence_location:"Fictional archive / GST return"};
 assert.equal((await call("/api/filings/"+task.id,"POST",filingData,staffCookie)).res.status,403);
 assert.ok(ok(await call("/api/filings/"+task.id,"POST",filingData)).id);
 assert.equal((await call("/api/filings/"+task.id,"POST",filingData)).res.status,409);
 assert.equal(ok(await call("/api/filings/"+task.id)).entries[0].reference,filingData.reference);
-assert.ok(ok(await call("/api/filings")).rows.some(r=>r.id===task.id&&r.evidence_count===1));
+assert.ok(ok(await call("/api/filings")).rows.some(r=>r.id===task.id&&r.evidence_count===1&&r.filed===0));
+assert.ok(ok(await call("/api/desk?queue=filing")).items.some(item=>item.id===task.id));
+assert.ok(ok(await call("/api/filings?filter=awaiting")).rows.some(item=>item.id===task.id));
+assert.equal((await call("/api/filings/"+task.id,"POST",{...filingData,confirms_filing:true})).res.status,400);
+const acknowledgement={...filingData,kind:"acknowledgement",reference:"TEST-ACK-002",confirms_filing:true};
+const confirmations=await Promise.all([
+ call("/api/filings/"+task.id,"POST",acknowledgement),
+ call("/api/filings/"+task.id,"POST",{...acknowledgement,reference:"TEST-ACK-003"})
+]);
+assert.deepEqual(confirmations.map(value=>value.res.status).sort(),[201,409]);
+assert.ok(!ok(await call("/api/desk?queue=filing")).items.some(item=>item.id===task.id));
+assert.ok(ok(await call("/api/desk?queue=filed")).items.some(item=>item.id===task.id));
+const confirmation=ok(await call("/api/filings/"+task.id)).entries.find(item=>item.confirms_filing);
+assert.equal(confirmation.recorded_by,"Test Principal");
+assert.equal(confirmation.filed_on,acknowledgement.filed_on);
+assert.ok(ok(await call("/api/filings?filter=filed")).rows.some(item=>item.id===task.id));
+assert.equal((await call("/api/filings/"+task.id,"PATCH",{filing_required:false})).res.status,409);
+const audit=ok(await call("/api/bootstrap")).activity.filter(item=>item.event==="confirmed_filing");
+assert.deepEqual(audit.map(item=>item.entity_id),[confirmation.id]);
 assert.equal(snap.documents[0].status,"verified");
 assert.ok(snap.activity.length >= 7);
 const csv = await call("/api/export?kind=clients");
@@ -140,7 +168,12 @@ const reviewTask=ok(await call("/api/tasks","POST",{
   period:"2026-11",due_date:"2026-12-20",assignee_id:staff.id,reviewer_id:undefined
 }));
 const tId=reviewTask.id;
-ok(await call("/api/tasks/"+tId+"/assignment","PATCH",{assignee_id:staff.id,reviewer_id:staff.id}));
+assert.equal((await call("/api/tasks/"+tId+"/assignment","PATCH",{assignee_id:staff.id,reviewer_id:staff.id})).res.status,400);
+const reviewer=ok(await call("/api/staff","POST",{name:"Independent Reviewer",email:"reviewer@example.test",password:"strong-reviewer-password",role:"staff"}));
+const reviewerSession=await call("/api/login","POST",{email:"reviewer@example.test",password:"strong-reviewer-password"},"");
+const reviewerCookie=reviewerSession.res.headers.get("set-cookie").split(";")[0];
+ok(await call("/api/tasks/"+tId+"/assignment","PATCH",{assignee_id:staff.id,reviewer_id:reviewer.id}));
+assert.equal((await call("/api/desk/"+tId,"GET",undefined,reviewerCookie)).res.status,404);
 const comment=ok(await call("/api/tasks/"+tId+"/comments","POST",{body:"Work started."},staffCookie));
 assert.ok(comment.id);
 const historyComments=ok(await call("/api/tasks/"+tId+"/comments","GET",undefined,staffCookie));
@@ -154,7 +187,14 @@ assert.equal(timeLog.entries.length,1);
 ok(await call("/api/tasks/"+tId,"PATCH",{status:"review"},staffCookie));
 assert.equal((await call("/api/tasks/"+tId+"/review","POST",{decision:"approve"},staffCookie)).res.status,403);
 assert.equal((await call("/api/tasks/"+tId,"PATCH",{status:"in_progress"},staffCookie)).res.status,409);
-const approved=ok(await call("/api/tasks/"+tId+"/review","POST",{decision:"approve",note:"Reviewed"}));
+assert.ok(ok(await call("/api/desk?queue=review","GET",undefined,reviewerCookie)).items.some(item=>item.id===tId));
+assert.equal(ok(await call("/api/desk/"+tId,"GET",undefined,reviewerCookie)).assignment.reviewer_name,"Independent Reviewer");
+assert.equal((await call("/api/desk/"+hiddenTask.id,"GET",undefined,reviewerCookie)).res.status,404);
+assert.equal((await call("/api/tasks/"+tId+"/review","POST",{decision:"approve"})).res.status,403);
+assert.equal(ok(await call("/api/tasks/"+tId+"/review","POST",{decision:"return",note:"Check the totals"},reviewerCookie)).status,"in_progress");
+assert.equal((await call("/api/desk/"+tId,"GET",undefined,reviewerCookie)).res.status,404);
+ok(await call("/api/tasks/"+tId,"PATCH",{status:"review"},staffCookie));
+const approved=ok(await call("/api/tasks/"+tId+"/review","POST",{decision:"approve",note:"Reviewed"},reviewerCookie));
 assert.equal(approved.status,"done");
 const members=ok(await call("/api/workload"));
 assert.ok(members.members.some(m=>m.id===staff.id));

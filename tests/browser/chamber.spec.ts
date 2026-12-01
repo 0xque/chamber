@@ -45,7 +45,7 @@ test("Anonymous client-upload link reveals no data before verification",async({p
  const violations=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();
  expect(violations.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.length}))).toEqual([]);
 });
-test("Principal signs in with TOTP, creates a client and navigates registers",async({page,request})=>{
+test("Principal signs in with TOTP, creates a client and navigates registers",async({page,request,browser})=>{
  const origin="http://127.0.0.1:8787";
  const setup=await request.post(origin+"/api/setup",{
   headers:{"Origin":origin,"X-Setup-Token":"test-setup-token-123456789","Content-Type":"application/json"},
@@ -81,6 +81,83 @@ test("Principal signs in with TOTP, creates a client and navigates registers",as
  await page.getByRole("dialog",{name:"Search Chamber"}).getByRole("combobox").fill("Security Audit");
  await page.getByRole("option",{name:/Security Audit/i}).first().click();
  await expect(page.getByRole("heading",{name:"Security Audit"})).toBeVisible();
+ const staff=await page.request.post("/api/staff",{headers:{Origin:origin},data:{
+  name:"Browser Preparer",email:"preparer@browser.test",password:"browser-preparer-password-123",role:"staff"
+ }});
+ expect(staff.status()).toBe(201);
+ await page.keyboard.press("F10");
+ await page.keyboard.press("Alt+n");
+ const assignment=page.getByRole("dialog",{name:"New assignment"});
+ await assignment.getByLabel("Client",{exact:true}).selectOption({label:"Browser Test Enterprises"});
+ await assignment.getByLabel("Work title").fill("Synthetic filing lifecycle");
+ await assignment.getByLabel("Service (GST / TDS / Audit)").fill("Fictional service");
+ await assignment.getByLabel("Assignee").selectOption({label:"Browser Preparer"});
+ await assignment.getByLabel("Reviewer").selectOption({label:"Browser Principal"});
+ await assignment.getByLabel("Requires portal filing confirmation").check();
+ await assignment.getByRole("button",{name:"Save record"}).click();
+ await expect(assignment).toHaveCount(0);
+ await page.getByRole("button",{name:"Refresh queue"}).click();
+ const desk=page.getByRole("region",{name:"Firm Desk"});
+ await expect(desk.getByRole("row",{name:/Synthetic filing lifecycle/})).toContainText("Start preparation");
+ await page.keyboard.press("/");
+ await expect(desk.getByRole("textbox",{name:"Find assignments"})).toBeFocused();
+ await desk.getByRole("textbox",{name:"Find assignments"}).fill("synthetic filing");
+ await page.keyboard.press("Enter");
+ const deskTask=desk.getByRole("button",{name:"Synthetic filing lifecycle"});
+ await deskTask.focus();
+ await page.keyboard.press("Enter");
+ await expect(page.getByRole("heading",{name:"Synthetic filing lifecycle"})).toBeVisible();
+ await page.getByLabel("Document name").fill("Fictional invoice register");
+ await page.getByRole("button",{name:"Add requirement"}).click();
+ await expect(page.getByText("Chase owner:")).toContainText("Browser Preparer");
+ await page.getByRole("button",{name:"Back to Firm Desk"}).click();
+ await desk.getByLabel("Queue").selectOption("chase");
+ await expect(desk.getByRole("row",{name:/Synthetic filing lifecycle/})).toContainText("Chase documents (1)");
+
+ const staffPage=await browser.newPage();
+ try{
+  await staffPage.goto(origin);
+  await staffPage.getByLabel("Work email").fill("preparer@browser.test");
+  await staffPage.getByLabel("Password",{exact:true}).fill("browser-preparer-password-123");
+  await staffPage.getByRole("button",{name:"Sign in",exact:true}).click();
+  await staffPage.getByRole("button",{name:"Synthetic filing lifecycle"}).click();
+  await staffPage.getByRole("button",{name:"Submit for review"}).click();
+  await expect(staffPage.getByRole("alert")).toContainText("Receive the required client information");
+  await expect(staffPage.getByLabel("Update Fictional invoice register").locator("option[value=verified]")).toHaveCount(0);
+  await staffPage.getByLabel("Update Fictional invoice register").selectOption("requested");
+  await expect(staffPage.getByLabel("Update Fictional invoice register")).toHaveValue("requested");
+  await staffPage.getByLabel("Update Fictional invoice register").selectOption("received");
+  await expect(staffPage.getByLabel("Update Fictional invoice register")).toHaveValue("received");
+  await staffPage.getByRole("button",{name:"Submit for review"}).click();
+  await expect(staffPage.getByRole("button",{name:"Submit for review"})).toHaveCount(0);
+  await expect(staffPage.getByRole("button",{name:"Approve"})).toHaveCount(0);
+
+  await desk.getByLabel("Queue").selectOption("review");
+  await expect(desk.getByRole("row",{name:/Synthetic filing lifecycle/})).toContainText("Browser Principal");
+  await deskTask.click();
+  await page.getByRole("button",{name:"Approve"}).click();
+  await expect(page.getByRole("alert")).toContainText("Verify or explicitly waive all required client information");
+  await page.getByLabel("Update Fictional invoice register").selectOption("verified");
+  await expect(page.getByLabel("Update Fictional invoice register")).toHaveValue("verified");
+  await page.getByRole("button",{name:"Approve"}).click();
+  const filing=page.getByRole("region",{name:"Filing"});
+  await expect(filing.getByText("Awaiting filing confirmation")).toBeVisible();
+  await page.reload();
+  await expect(filing.getByText("Awaiting filing confirmation")).toBeVisible();
+  await filing.getByLabel("Confirm filing using the portal acknowledgement").check();
+  await filing.getByLabel("Portal acknowledgement reference").fill("SYNTHETIC-ACK-001");
+  await filing.getByLabel("Filing date").fill("2026-01-01");
+  await filing.getByLabel("Evidence location").fill("Fictional archive/receipt.pdf");
+  await filing.getByRole("button",{name:"Confirm filing",exact:true}).click();
+  await expect(filing.getByText("Filing confirmation · SYNTHETIC-ACK-001")).toBeVisible();
+  await expect(filing.getByText(/Recorded by Browser Principal/)).toBeVisible();
+  await page.reload();
+  await expect(filing.getByText("Filed",{exact:true})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await desk.getByLabel("Queue").selectOption("filed");
+  await expect(desk.getByRole("row",{name:/Synthetic filing lifecycle/})).toContainText("Filed");
+ }finally{await staffPage.close()}
+
 });
 test("Small screen keeps essential navigation operable",async({page})=>{
  await page.setViewportSize({width:390,height:844});

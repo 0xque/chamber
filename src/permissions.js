@@ -30,3 +30,20 @@ export async function validClientManager(db,firmId,managerId){
   .bind(firmId,managerId).first();
  return !!user;
 }
+
+// An explicitly assigned staff reviewer may read that assignment and its checklist.
+export function staffReviewScope(user,alias="t"){
+ if(user.role!=="staff")return {sql:"0=1",args:[]};
+ return {
+  sql:alias+".reviewer_id=? AND ("+alias+".status='review' OR ("+alias+".status='done' AND "+alias+".completed_by=?))",
+  args:[user.id,user.id]
+ };
+}
+
+export async function canReadAssignedReview(db,user,taskId){
+ if(user.role!=="staff")return false;
+ const scope=staffReviewScope(user);
+ const row=await db.prepare("SELECT t.id FROM tasks t JOIN clients c ON c.id=t.client_id AND c.firm_id=t.firm_id WHERE t.firm_id=? AND t.id=? AND c.archived_at IS NULL AND ("+scope.sql+")")
+  .bind(user.firm_id,taskId,...scope.args).first();
+ return !!row;
+}
