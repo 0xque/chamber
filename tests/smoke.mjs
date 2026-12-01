@@ -112,11 +112,14 @@ assert.ok(ok(await call("/api/desk?queue=filing")).items.some(item=>item.id===ta
 assert.ok(ok(await call("/api/filings?filter=awaiting")).rows.some(item=>item.id===task.id));
 assert.equal((await call("/api/filings/"+task.id,"POST",{...filingData,confirms_filing:true})).res.status,400);
 const acknowledgement={...filingData,kind:"acknowledgement",reference:"TEST-ACK-002",confirms_filing:true};
+const recordedAcknowledgement=ok(await call("/api/filings/"+task.id,"POST",{...acknowledgement,confirms_filing:false}));
 const confirmations=await Promise.all([
  call("/api/filings/"+task.id,"POST",acknowledgement),
- call("/api/filings/"+task.id,"POST",{...acknowledgement,reference:"TEST-ACK-003"})
+ call("/api/filings/"+task.id,"POST",acknowledgement)
 ]);
-assert.deepEqual(confirmations.map(value=>value.res.status).sort(),[201,409]);
+assert.deepEqual(confirmations.map(value=>value.res.status).sort(),[200,409]);
+assert.equal(confirmations.find(value=>value.res.ok).body.id,recordedAcknowledgement.id);
+assert.equal((await call("/api/filings/"+task.id,"POST",{...acknowledgement,reference:"TEST-ACK-003"})).res.status,409);
 assert.ok(!ok(await call("/api/desk?queue=filing")).items.some(item=>item.id===task.id));
 assert.ok(ok(await call("/api/desk?queue=filed")).items.some(item=>item.id===task.id));
 const confirmation=ok(await call("/api/filings/"+task.id)).entries.find(item=>item.confirms_filing);

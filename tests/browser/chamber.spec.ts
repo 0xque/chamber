@@ -47,6 +47,7 @@ test("Anonymous client-upload link reveals no data before verification",async({p
 });
 test("Principal and preparer complete the filing lifecycle from the Gateway",async({page,request,browser})=>{
  test.setTimeout(90000);
+ page.setDefaultTimeout(12000);
  const origin="http://127.0.0.1:8787";
  const setup=await request.post(origin+"/api/setup",{
   headers:{"Origin":origin,"X-Setup-Token":"test-setup-token-123456789","Content-Type":"application/json"},
@@ -107,7 +108,7 @@ test("Principal and preparer complete the filing lifecycle from the Gateway",asy
  await page.keyboard.press("F12");
  const procedures=page.getByRole("heading",{name:"Firm procedures"});
  await expect(procedures).toBeVisible();
- const procedurePanel=page.getByLabel("Service",{exact:true}).last();
+ const procedurePanel=page.getByRole("combobox",{name:"Service",exact:true});
  await procedurePanel.selectOption({label:"Fictional service"});
  await page.getByLabel("Procedure title").fill("Synthetic preparation instructions");
  await page.getByLabel("Internal instructions").fill("Tie the fictional ledger to its document checklist.");
@@ -133,10 +134,11 @@ test("Principal and preparer complete the filing lifecycle from the Gateway",asy
  await expect(desk.getByRole("row",{name:/Synthetic filing lifecycle/})).toContainText("Chase documents (1)");
 
  const staffPage=await browser.newPage();
+ staffPage.setDefaultTimeout(12000);
  try{
   await staffPage.goto(origin);
   await staffPage.getByLabel("Work email").fill("preparer@browser.test");
-  await staffPage.getByLabel("Password",{exact:true}).fill("browser-preparer-password-123");
+  await staffPage.locator('[name="password"]').fill("browser-preparer-password-123");
   await staffPage.getByRole("button",{name:"Sign in",exact:true}).click();
   await staffPage.getByRole("button",{name:"Synthetic filing lifecycle"}).click();
   await staffPage.getByRole("button",{name:"How to do this work"}).click();
@@ -181,7 +183,7 @@ test("Principal and preparer complete the filing lifecycle from the Gateway",asy
   await goTo.getByRole("combobox").fill("Notice Register");
   await goTo.getByRole("option",{name:/Notice Register/}).first().click();
   await page.getByRole("button",{name:"Record notice"}).click();
-  await page.getByLabel("Client",{exact:true}).selectOption({label:"Browser Test Enterprises"});
+  await page.getByRole("combobox",{name:"Client",exact:true}).selectOption({label:"Browser Test Enterprises"});
   await page.getByLabel("Response assignment").selectOption({label:"Synthetic filing lifecycle"});
   await page.getByLabel("Authority",{exact:true}).fill("Fictional authority");
   await page.getByLabel("Notice reference").fill("BROWSER-NOTICE-01");

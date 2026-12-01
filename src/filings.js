@@ -67,12 +67,21 @@ export async function handleFilings(request,env,user,deps){
   if(data.confirms_filing!==undefined&&typeof data.confirms_filing!=="boolean")return fail("Filing confirmation must be true or false");
   const confirms=data.confirms_filing===true;
   if(confirms&&(!task.filing_required||filing.kind!=="acknowledgement"))return fail("Confirm only a required filing using its acknowledgement");
-  const recordId=id(),at=iso();
+  const existing=confirms?await db.prepare(`SELECT id,confirmed.confirms_filing,confirmed.filed_on,confirmed.evidence_location
+   FROM filing_evidence confirmed WHERE firm_id=? AND task_id=? AND kind='acknowledgement' AND reference=?`)
+   .bind(firm,task.id,filing.reference).first():null;
+  if(existing?.confirms_filing)return fail("This acknowledgement already confirms the filing",409);
+  if(existing&&(existing.filed_on!==filing.filed_on||existing.evidence_location!==filing.evidence_location))
+   return fail("The acknowledgement is already recorded with another date or evidence location",409);
+  const recordId=existing?.id??id(),at=iso();
+  const changeEvidence=existing?db.prepare(`UPDATE filing_evidence SET confirms_filing=1 WHERE firm_id=? AND task_id=? AND id=? AND confirms_filing=0
+   AND EXISTS(SELECT 1 FROM tasks t WHERE t.firm_id=filing_evidence.firm_id AND t.id=filing_evidence.task_id AND t.status='done' AND t.filing_required=1)`)
+   .bind(firm,task.id,recordId):db.prepare(`INSERT INTO filing_evidence(id,firm_id,task_id,kind,reference,filed_on,evidence_location,note,recorded_by,created_at,confirms_filing)
+     SELECT ?,t.firm_id,t.id,?,?,?,?,?,?,?,? FROM tasks t WHERE t.firm_id=? AND t.id=? AND t.status='done' AND (?=0 OR t.filing_required=1)`)
+     .bind(recordId,filing.kind,filing.reference,filing.filed_on,filing.evidence_location,filing.note,user.id,at,Number(confirms),firm,task.id,Number(confirms));
   try{
    const [change]=await db.batch([
-    db.prepare(`INSERT INTO filing_evidence(id,firm_id,task_id,kind,reference,filed_on,evidence_location,note,recorded_by,created_at,confirms_filing)
-     SELECT ?,t.firm_id,t.id,?,?,?,?,?,?,?,? FROM tasks t WHERE t.firm_id=? AND t.id=? AND t.status='done' AND (?=0 OR t.filing_required=1)`)
-     .bind(recordId,filing.kind,filing.reference,filing.filed_on,filing.evidence_location,filing.note,user.id,at,Number(confirms),firm,task.id,Number(confirms)),
+    changeEvidence,
     await audit(db,user,confirms?"confirmed_filing":"recorded","filing_evidence",recordId,{task_id:task.id,kind:filing.kind},true)
    ]);
    if(!change.meta.changes)return fail("Assignment changed. Refresh before recording evidence.",409);
@@ -80,7 +89,7 @@ export async function handleFilings(request,env,user,deps){
    if(/UNIQUE constraint failed/i.test(String(e)))return fail(confirms?"A filing confirmation or this acknowledgement already exists":"This evidence reference is already recorded for this assignment",409);
    throw e;
   }
-  return output({id:recordId},201);
+  return output({id:recordId},existing?200:201);
  }
  return fail("Not found",404);
 }
