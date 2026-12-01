@@ -1,3 +1,4 @@
+import {readBoundedText,RequestBodyError} from "./request-body.js";
 import {verifyMetaSignature} from "./delivery-provider.js";
 
 const respond=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json","Cache-Control":"no-store"}});
@@ -13,11 +14,10 @@ export async function handleWhatsAppWebhook(request,env){
   return new Response(challenge,{headers:{"Content-Type":"text/plain","Cache-Control":"no-store"}});
  }
  if(request.method!=="POST")return respond({error:"Method not allowed"},405);
- const length=Number(request.headers.get("Content-Length")||0);
- if(length>512000)return respond({error:"Webhook too large"},413);
- const raw=await request.text();
- if(raw.length>512000)return respond({error:"Webhook too large"},413);
- if(!await verifyMetaSignature(env.WHATSAPP_APP_SECRET,raw,request.headers.get("X-Hub-Signature-256")))return respond({error:"Invalid signature"},403);
+ const signature=request.headers.get("X-Hub-Signature-256");
+ if(!/^sha256=[a-f0-9]{64}$/.test(signature||""))return respond({error:"Invalid signature"},403);
+ let raw;try{raw=await readBoundedText(request,512000)}catch(error){return error instanceof RequestBodyError ? respond({error:error.message},error.status) : respond({error:"Unreadable request"},400)}
+ if(!await verifyMetaSignature(env.WHATSAPP_APP_SECRET,raw,signature))return respond({error:"Invalid signature"},403);
  let body;try{body=JSON.parse(raw)}catch{return respond({error:"Invalid JSON"},400)}
  if(body.object!=="whatsapp_business_account"||!Array.isArray(body.entry))return respond({error:"Invalid WhatsApp event"},400);
  const db=env.DB,firm=env.WHATSAPP_FIRM_ID,at=new Date().toISOString();

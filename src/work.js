@@ -1,4 +1,4 @@
-import {canReadClient,canReadAssignedReview,canReadManagedFiling} from "./permissions.js";
+import {clientScope,canReadClient,canReadAssignedReview,canReadManagedFiling} from "./permissions.js";
 // Review, assignment, time and comment workflows. No device surveillance is performed.
 export async function handleWork(request,env,user,deps){
  const {output,fail,clean,audit,id,iso,isPrivileged,bodyJSON,validateFirmUser}=deps;
@@ -6,14 +6,29 @@ export async function handleWork(request,env,user,deps){
  const elevated=isPrivileged(user);
  if(path==="/api/workload"&&method==="GET"){
   if(!elevated)return fail("Insufficient permission",403);
-  const people=(await db.prepare("SELECT id,name,role,capacity_hours_per_week FROM users WHERE firm_id=? AND active=1 ORDER BY name")
-   .bind(user.firm_id).all()).results;
+  const manager=user.role==="manager",scope=clientScope(user,"c");
+  const teamArgs=manager?[user.id,user.id]:[];
+  const teamSql=alias=>manager?" AND ("+alias+".id=? OR "+alias+".manager_id=?)":"";
   const dueSoon=new Date();dueSoon.setUTCDate(dueSoon.getUTCDate()+14);
   const end=dueSoon.toISOString().slice(0,10);
-  const work=(await db.prepare("SELECT assignee_id,COUNT(*) AS assigned,SUM(estimated_minutes) AS estimated_minutes,SUM(CASE WHEN status='in_progress' THEN 1 ELSE 0 END) AS active FROM tasks WHERE firm_id=? AND status!='done' AND (due_date IS NULL OR due_date<=?) GROUP BY assignee_id")
-   .bind(user.firm_id,end).all()).results;
-  const timers=(await db.prepare("SELECT user_id,COUNT(*) AS running FROM time_entries WHERE firm_id=? AND stopped_at IS NULL GROUP BY user_id")
-   .bind(user.firm_id).all()).results;
+  const [peopleResult,workResult,timerResult]=await Promise.all([
+   db.prepare("SELECT u.id,u.name,u.role,u.capacity_hours_per_week FROM users u WHERE u.firm_id=? AND u.active=1"+teamSql("u")+" ORDER BY u.name")
+    .bind(user.firm_id,...teamArgs).all(),
+   db.prepare(`SELECT t.assignee_id,COUNT(*) AS assigned,SUM(t.estimated_minutes) AS estimated_minutes,
+    SUM(CASE WHEN t.status='in_progress' THEN 1 ELSE 0 END) AS active
+    FROM tasks t JOIN clients c ON c.id=t.client_id AND c.firm_id=t.firm_id
+    LEFT JOIN users u ON u.id=t.assignee_id AND u.firm_id=t.firm_id AND u.active=1
+    WHERE t.firm_id=? AND c.archived_at IS NULL AND ${scope.sql} AND t.status!='done'
+     AND (t.due_date IS NULL OR t.due_date<=?)${manager?" AND (t.assignee_id IS NULL OR (u.id=? OR u.manager_id=?))":""}
+    GROUP BY t.assignee_id`).bind(user.firm_id,...scope.args,end,...teamArgs).all(),
+   db.prepare(`SELECT te.user_id,COUNT(*) AS running FROM time_entries te
+    JOIN users u ON u.id=te.user_id AND u.firm_id=te.firm_id AND u.active=1
+    JOIN tasks t ON t.id=te.task_id AND t.firm_id=te.firm_id
+    JOIN clients c ON c.id=t.client_id AND c.firm_id=t.firm_id
+    WHERE te.firm_id=? AND c.archived_at IS NULL AND ${scope.sql} AND te.stopped_at IS NULL${teamSql("u")}
+    GROUP BY te.user_id`).bind(user.firm_id,...scope.args,...teamArgs).all()
+  ]);
+  const people=peopleResult.results,work=workResult.results,timers=timerResult.results;
   const members=people.map(p=>{
    const a=work.find(w=>w.assignee_id===p.id),timer=timers.find(t=>t.user_id===p.id);
    const minutes=Number(a?.estimated_minutes||0);

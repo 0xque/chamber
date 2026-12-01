@@ -1,3 +1,4 @@
+import {readBoundedText,RequestBodyError} from "./request-body.js";
 import {canReadClient} from "./permissions.js";
 import {providerReady,sendPortalOtp} from "./delivery-provider.js";
 import {makePortalToken,digestPortalToken,createSixDigitCode,otpDigest,constantMatch,portalHex} from "./portal-crypto.js";
@@ -23,8 +24,7 @@ function filename(value){
 }
 async function readSmallJson(request){
  if(!(request.headers.get("Content-Type")||"").includes("application/json"))throw Error("JSON required");
- if(Number(request.headers.get("Content-Length")||0)>8192)throw Error("Request too large");
- const raw=await request.text();if(raw.length>8192)throw Error("Request too large");
+ const raw=await readBoundedText(request,8192);
  const data=JSON.parse(raw);if(!data||Array.isArray(data)||typeof data!=="object")throw Error("Expected object");
  return data;
 }
@@ -101,7 +101,7 @@ export async function handlePublicPortal(request,env){
  if(!env.DB)return fail("Portal unavailable",503);
  const db=env.DB,path=new URL(request.url).pathname;
  if(path==="/api/portal/start"){
-  let data;try{data=await readSmallJson(request)}catch{return fail("Invalid request")}
+  let data;try{data=await readSmallJson(request)}catch(error){return error instanceof RequestBodyError ? fail(error.message,error.status) : fail("Invalid request")}
   const link=await activeLink(db,data.token);
   if(!link)return json({ok:true,notice:"If the link is valid, verification instructions will be sent."},202);
   if(!canVerify(env,link.firm_id))return fail("Client portal verification is not configured",503);
@@ -122,7 +122,7 @@ export async function handlePublicPortal(request,env){
   return json({ok:true,notice:"A verification code has been sent to the client's registered email."});
  }
  if(path==="/api/portal/verify"){
-  let data;try{data=await readSmallJson(request)}catch{return fail("Invalid request")}
+  let data;try{data=await readSmallJson(request)}catch(error){return error instanceof RequestBodyError ? fail(error.message,error.status) : fail("Invalid request")}
   const link=await activeLink(db,data.token);
   if(!link||!link.otp_hash||!link.otp_expires_at||link.otp_expires_at<=iso()||link.attempts>=5)
    return fail("Invalid or expired verification challenge",401);

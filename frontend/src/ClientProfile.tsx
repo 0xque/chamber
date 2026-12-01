@@ -34,7 +34,8 @@ export default function ClientProfile({client,workspace,privileged,preview,onRef
  const docs=useMemo(()=>workspace.documents.filter(d=>d.client_id===client.id),[client.id,workspace.documents]);
  const enrolments=workspace.enrollments.filter(e=>e.client_id===client.id&&e.active);
  const data=profile?.client??client;
- const formDisabled=!privileged||preview||busy;
+ const canManage=privileged&&(workspace.user.role==="principal"||data.manager_id===workspace.user.id);
+ const formDisabled=!canManage||preview||busy;
  async function transact(action:()=>Promise<unknown>,text:string){
   setBusy(true);setError("");setMessage("");
   try{
@@ -57,7 +58,7 @@ export default function ClientProfile({client,workspace,privileged,preview,onRef
   await transact(()=>addClientGstin(client.id,values.gstin),"GST registration added.");
  }
  async function doArchive(){
-  if(!privileged||preview||!window.confirm("Archive this client? Open tasks must be completed first."))return;
+  if(formDisabled||!window.confirm("Archive this client? Open tasks must be completed first."))return;
   if(await transact(()=>archiveClient(client.id),"Client archived."))onClose();
  }
  return <aside className="detail-card client-profile" aria-label={"Client profile: "+client.name}>
@@ -77,7 +78,7 @@ export default function ClientProfile({client,workspace,privileged,preview,onRef
     {privileged&&<><div><label>PAN</label><span>{data.pan?"••••"+data.pan.slice(-4):"—"}</span></div><div><label>Primary GSTIN</label><span>{data.gstin?"••••"+data.gstin.slice(-4):"—"}</span></div></>}
     <div><label>Created</label><span>{date(data.created_at)}</span></div>
    </div>
-   {privileged&&<div className="client-actions">
+   {canManage&&<div className="client-actions">
     <button type="button" onClick={()=>setForm(form==="edit"?"none":"edit")} disabled={formDisabled}>Edit client</button>
     <button type="button" onClick={()=>void doArchive()} disabled={formDisabled}><Archive size={13}/> Archive</button>
    </div>}
@@ -94,7 +95,7 @@ export default function ClientProfile({client,workspace,privileged,preview,onRef
     <button className="tracker-btn primary" disabled={busy} type="submit">Save changes</button>
    </form>}
    <section className="client-subsection">
-    <div className="client-subheading"><h3>Contacts</h3>{privileged&&<button disabled={formDisabled} onClick={()=>setForm(form==="contact"?"none":"contact")}><Plus size={14}/> Add</button>}</div>
+    <div className="client-subheading"><h3>Contacts</h3>{canManage&&<button disabled={formDisabled} onClick={()=>setForm(form==="contact"?"none":"contact")}><Plus size={14}/> Add</button>}</div>
     {profile.contacts.length===0?<p className="muted small">No contacts recorded.</p>:profile.contacts.map(c=><div className="client-contact" key={c.id}>
      <strong>{c.name}</strong><span>{c.title??c.preferred_channel}</span>
      <p>{c.email??"No email"} · {c.phone??"No phone"}</p>
@@ -109,7 +110,7 @@ export default function ClientProfile({client,workspace,privileged,preview,onRef
     </form>}
    </section>
    {privileged&&<section className="client-subsection">
-    <div className="client-subheading"><h3>GST registrations</h3><button disabled={formDisabled} onClick={()=>setForm(form==="gstin"?"none":"gstin")}><Plus size={14}/> Add</button></div>
+    <div className="client-subheading"><h3>GST registrations</h3>{canManage&&<button disabled={formDisabled} onClick={()=>setForm(form==="gstin"?"none":"gstin")}><Plus size={14}/> Add</button>}</div>
     {profile.gstins.length===0?<p className="muted small">No additional GST registrations recorded.</p>:profile.gstins.map(g=><div className="client-contact" key={g.id}><strong>{g.gstin}</strong><span>State {g.state_code}</span></div>)}
     {form==="gstin"&&<form className="client-form" onSubmit={e=>void saveGstin(e)}>{field("GSTIN (15 characters)","gstin")}
      <button type="submit" className="tracker-btn primary" disabled={busy}>Add GSTIN</button></form>}
