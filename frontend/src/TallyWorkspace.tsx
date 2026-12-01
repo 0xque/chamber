@@ -19,19 +19,21 @@ function monthKey(d:Date){return d.getFullYear()+"-"+String(d.getMonth()+1).padS
 function periodKey(raw:string|null){if(!raw)return null;if(/^\d{4}-\d{2}$/.test(raw))return raw;const m=/^([A-Za-z]{3})\s+(\d{4})$/.exec(raw);if(!m)return null;const i=["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"].indexOf(m[1].toLowerCase());return i<0?null:m[2]+"-"+String(i+1).padStart(2,"0");}
 function allPeriods(){const now=new Date();return Array.from({length:5},(_,i)=>new Date(now.getFullYear(),now.getMonth()-4+i,1));}
 
-export function TallyGateway({workspace,onNavigate,preview}:Props){
+export function TallyGateway({workspace,onNavigate,preview,active=true}:Props&{active?:boolean}){
  const [cursor,setCursor]=useState(3);
  const pendingCount=workspace.documents.filter(pending).length;
  const unassigned=workspace.tasks.filter(t=>!t.assignee_id&&t.status!=="done").length;
  useEffect(()=>{
+  if(!active)return;
   function key(event:KeyboardEvent){
+   if(event.defaultPrevented||!(event.target===document.body||event.target instanceof Element&&event.target.closest(".tp-gateway-menu")))return;
    if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.target instanceof HTMLInputElement||event.target instanceof HTMLTextAreaElement||event.target instanceof HTMLSelectElement)return;
    if(event.key==="ArrowDown"){event.preventDefault();setCursor(v=>(v+1)%ordered.length);}
    if(event.key==="ArrowUp"){event.preventDefault();setCursor(v=>(v-1+ordered.length)%ordered.length);}
    if(event.key==="Enter"&&document.activeElement===document.body){event.preventDefault();onNavigate(ordered[cursor].view);}
   }
   document.addEventListener("keydown",key);return()=>document.removeEventListener("keydown",key);
- },[cursor,onNavigate]);
+ },[cursor,onNavigate,active]);
  const now=new Date();
  return <div className="tp-gateway" aria-label="Gateway of Chamber">
   <section className="tp-gateway-info tp-sheet">

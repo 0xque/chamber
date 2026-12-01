@@ -122,9 +122,9 @@ export async function uploadPortalFile(token:string,access:string,requirementId:
 export const getStarterServices=()=>api<{starters:ComplianceStarter[];notice:string}>("/api/compliance/starters");
 export const installStarterServices=(codes:string[])=>api<{results:Array<{code:string;id:string;created:boolean}>;notice:string}>("/api/compliance/starters/install","POST",{codes});
 export const getComplianceCalendar=()=>api<ComplianceCalendar>("/api/compliance/calendar");
-export const saveComplianceRule=(id:string,dueDay:number,dueShift:DueShift,askByLead:number,sourceReference:string,markVerified:boolean)=>
+export const saveComplianceRule=(id:string,dueDay:number,dueShift:DueShift,askByLead:number,sourceReference:string,markVerified:boolean,filingRequired:boolean)=>
  api<{ok:boolean;existing_tasks_unchanged:boolean}>("/api/compliance/templates/"+encodeURIComponent(id),"PUT",{
-  due_day:dueDay,due_shift:dueShift,ask_by_lead_days:askByLead,source_reference:sourceReference,mark_verified:markVerified
+  due_day:dueDay,due_shift:dueShift,ask_by_lead_days:askByLead,source_reference:sourceReference,mark_verified:markVerified,filing_required:filingRequired
  });
 export const addComplianceHoliday=(date:string,name:string)=>api<{id:string}>("/api/compliance/holidays","POST",{date,name});
 export const deleteComplianceHoliday=(id:string)=>api<{ok:boolean}>("/api/compliance/holidays/"+encodeURIComponent(id),"DELETE");

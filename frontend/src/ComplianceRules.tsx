@@ -9,6 +9,7 @@ export default function ComplianceRules({principal,preview}:{principal:boolean;p
  const [selected,setSelected]=useState<string[]>([]);
  const [calendar,setCalendar]=useState<ComplianceCalendar|null>(null);
  const [day,setDay]=useState(15),[shift,setShift]=useState<DueShift>("none"),[lead,setLead]=useState(10);
+ const [filingRequired,setFilingRequired]=useState(false);
  const [source,setSource]=useState(""),[markVerified,setMarkVerified]=useState(false),[templateId,setTemplateId]=useState("");
  const [holidayDate,setHolidayDate]=useState(""),[holidayName,setHolidayName]=useState("");
  const [datePreview,setDatePreview]=useState(""),[previewResult,setPreviewResult]=useState("");
@@ -26,7 +27,7 @@ export default function ComplianceRules({principal,preview}:{principal:boolean;p
   setTemplateId(id);
   const t=calendar?.templates.find(t=>t.id===id);
   setDay(t?.due_day??15);setLead(t?.ask_by_lead_days??10);setShift(t?.due_shift??"none");
-  setSource(t?.source_reference??"");setMarkVerified(Boolean(t?.verified_at));setPreviewResult("");
+  setFilingRequired(Boolean(t?.filing_required));setSource(t?.source_reference??"");setMarkVerified(Boolean(t?.verified_at));setPreviewResult("");
  }
  async function run(action:()=>Promise<unknown>,success:string){
   if(preview||!principal||busy)return;
@@ -41,7 +42,7 @@ export default function ComplianceRules({principal,preview}:{principal:boolean;p
  }
  async function saveRule(e:FormEvent<HTMLFormElement>){
   e.preventDefault();if(!templateId)return;
-  await run(()=>saveComplianceRule(templateId,day,shift,lead,source,markVerified),"Due rule saved. Existing tasks retain their dates until a sourced override is entered.");
+  await run(()=>saveComplianceRule(templateId,day,shift,lead,source,markVerified,filingRequired),"Saved for future assignments. Existing assignments keep their dates and filing requirement.");
  }
  async function addHoliday(e:FormEvent<HTMLFormElement>){
   e.preventDefault();await run(async()=>{await addComplianceHoliday(holidayDate,holidayName);setHolidayDate("");setHolidayName("")},"Firm holiday recorded.");
@@ -93,6 +94,8 @@ export default function ComplianceRules({principal,preview}:{principal:boolean;p
       placeholder="Notification / circular number and applicable filing category"/></label>
      <label className="compliance-verify"><input type="checkbox" checked={markVerified} onChange={e=>setMarkVerified(e.target.checked)}/>
       I verified this rule against an official source for our clients</label>
+     <label className="compliance-verify"><input type="checkbox" checked={filingRequired} onChange={e=>setFilingRequired(e.target.checked)}/>
+      Require filing confirmation for future assignments</label>
      <div className="compliance-inline"><label className="compliance-field">Preview a base date<input type="date" value={datePreview} onChange={e=>setDatePreview(e.target.value)}/></label>
       <button type="button" className="tracker-btn" onClick={()=>void previewDue()} disabled={!datePreview}>Preview shift</button></div>
      {previewResult&&<p className="compliance-preview"><FileCheck2 size={14}/> {previewResult}</p>}

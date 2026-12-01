@@ -1,0 +1,25 @@
+CREATE TABLE practice_notices (
+ id TEXT PRIMARY KEY,
+ firm_id TEXT NOT NULL REFERENCES firms(id),
+ client_id TEXT NOT NULL REFERENCES clients(id),
+ task_id TEXT REFERENCES tasks(id),
+ authority TEXT NOT NULL,
+ reference TEXT NOT NULL,
+ subject TEXT NOT NULL,
+ received_on TEXT NOT NULL,
+ response_due_on TEXT,
+ receipt_location TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','replied','closed')),
+ reply_reference TEXT,
+ reply_on TEXT,
+ reply_location TEXT,
+ replied_by TEXT REFERENCES users(id),
+ replied_at TEXT,
+ close_note TEXT,
+ closed_by TEXT REFERENCES users(id),
+ closed_at TEXT,
+ created_by TEXT NOT NULL REFERENCES users(id),
+ created_at TEXT NOT NULL,
+ UNIQUE(firm_id,client_id,authority,reference)
+);
+CREATE INDEX practice_notice_queue ON practice_notices(firm_id,status,response_due_on,received_on);

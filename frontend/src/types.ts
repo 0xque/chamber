@@ -2,14 +2,14 @@ export type Role="principal"|"manager"|"staff";
 export type Priority="low"|"medium"|"high";
 export type TaskStatus="todo"|"in_progress"|"waiting"|"blocked"|"review"|"done";
 export type DocumentStatus="missing"|"requested"|"received"|"verified"|"rejected"|"not_applicable";
-export type View="desk"|"work"|"clients"|"documents"|"tracker"|"board"|"myday"|"import"|"requests"|"reminders"|"insights"|"compliance"|"team"|"reports"|"activity"|"security"|"onboarding"|"settings";
+export type View="desk"|"work"|"clients"|"documents"|"tracker"|"board"|"myday"|"import"|"requests"|"reminders"|"insights"|"compliance"|"notices"|"team"|"reports"|"activity"|"security"|"onboarding"|"settings";
 export type WorkFilter="all"|"mine"|"overdue"|TaskStatus;
 export interface Member {id:string;name:string;email:string;role:Role;active?:number}
 export interface Client {id:string;name:string;category:string;email:string|null;phone:string|null;pan:string|null;gstin:string|null;notes?:string|null;created_at:string;updated_at?:string;code?:string|null;client_group?:string|null;manager_id?:string|null}
-export interface Task {id:string;client_id:string;title:string;service:string;period:string|null;due_date:string|null;assignee_id:string|null;reviewer_id:string|null;ask_by_date?:string|null;estimated_minutes?:number;completed_at?:string|null;completed_by?:string|null;priority:Priority;status:TaskStatus;notes:string|null;created_at?:string;updated_at?:string}
+export interface Task {id:string;filing_required?:number;submitted_by?:string|null;client_id:string;title:string;service:string;period:string|null;due_date:string|null;assignee_id:string|null;reviewer_id:string|null;ask_by_date?:string|null;estimated_minutes?:number;completed_at?:string|null;completed_by?:string|null;priority:Priority;status:TaskStatus;notes:string|null;created_at?:string;updated_at?:string}
 export interface Requirement {id:string;task_id:string;client_id:string;name:string;status:DocumentStatus;requested_at:string|null;received_at?:string|null;verified_at?:string|null;updated_at:string}
 export interface Activity {id:string;actor_name?:string|null;event:string;entity_type:string;entity_id:string;at:string}
-export interface Template {id:string;name:string;service:string;frequency:"monthly"|"quarterly"|"annual";due_day:number;ask_by_lead_days?:number;active:number}
+export interface Template {id:string;filing_required?:number;name:string;service:string;frequency:"monthly"|"quarterly"|"annual";due_day:number;ask_by_lead_days?:number;active:number}
 export interface Enrollment {id:string;client_id:string;template_id:string;assignee_id?:string|null;active:number}
 export interface Workspace {firm:{id:string;name:string};user:Member;staff:Member[];clients:Client[];tasks:Task[];documents:Requirement[];activity:Activity[];templates:Template[];enrollments:Enrollment[];requirements?:RequirementTemplate[]}
 export interface Session {authenticated:boolean;needs_setup:boolean;user:Pick<Member,"id"|"name"|"role">|null}
@@ -96,4 +96,4 @@ export interface PortalNotification {id:string;client_id:string;task_id:string;m
 
 export interface ComplianceStarter {code:string;name:string;service:string;frequency:"monthly"|"quarterly"|"annual";day:number;lead:number;requirements:string[];installed:boolean}
 export type DueShift="none"|"previous_workday"|"next_workday";
-export interface ComplianceCalendar {timezone:string;working_days:number[];holidays:Array<{id:string;date:string;name:string}>;templates:Array<{id:string;name:string;service:string;frequency:string;due_day:number;ask_by_lead_days:number;due_shift:DueShift;source_reference:string|null;verified_at:string|null;starter_code:string|null}>}
+export interface ComplianceCalendar {timezone:string;working_days:number[];holidays:Array<{id:string;date:string;name:string}>;templates:Array<{id:string;name:string;service:string;frequency:string;due_day:number;ask_by_lead_days:number;due_shift:DueShift;source_reference:string|null;verified_at:string|null;starter_code:string|null;filing_required:number}>}

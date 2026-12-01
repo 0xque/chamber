@@ -48,7 +48,7 @@ export async function handleCompliance(request,env,user,deps){
   const [profile,holidays,templates]=await Promise.all([
    db.prepare("SELECT working_days,timezone FROM firm_profiles WHERE firm_id=?").bind(firm).first(),
    db.prepare("SELECT id,date,name FROM compliance_holidays WHERE firm_id=? ORDER BY date").bind(firm).all(),
-   db.prepare("SELECT id,name,service,frequency,due_day,due_shift,ask_by_lead_days,source_reference,verified_at,starter_code FROM service_templates WHERE firm_id=? AND active=1 ORDER BY name").bind(firm).all()
+   db.prepare("SELECT id,name,service,frequency,due_day,due_shift,ask_by_lead_days,source_reference,verified_at,starter_code,filing_required FROM service_templates WHERE firm_id=? AND active=1 ORDER BY name").bind(firm).all()
   ]);
   return output({working_days:profile?JSON.parse(profile.working_days):[1,2,3,4,5,6],
    timezone:profile?.timezone||"Asia/Kolkata",holidays:holidays.results,templates:templates.results});
@@ -85,16 +85,18 @@ export async function handleCompliance(request,env,user,deps){
   const lead=Number(data.ask_by_lead_days),reference=clean(data.source_reference,300);
   if(!Number.isInteger(day)||day<1||day>28||!["none","previous_workday","next_workday"].includes(shift)||
    !Number.isInteger(lead)||lead<0||lead>90)return fail("Invalid planning due rule");
-  const existing=await db.prepare("SELECT id,verified_at FROM service_templates WHERE firm_id=? AND id=? AND active=1").bind(firm,template[1]).first();
+  if(data.filing_required!==undefined&&typeof data.filing_required!=="boolean")return fail("Filing requirement must be true or false");
+  const existing=await db.prepare("SELECT id,verified_at,filing_required FROM service_templates WHERE firm_id=? AND id=? AND active=1").bind(firm,template[1]).first();
   if(!existing)return fail("Template not found",404);
   const verify=data.mark_verified===true;
   if(verify&&reference.length<12)return fail("Record the official notice or statutory source when verifying a date rule");
+  const filing=data.filing_required===undefined?existing.filing_required:Number(data.filing_required);
   const at=iso();
   // Existing generated tasks retain their dates: changes require an explicit, auditable override.
   await db.batch([
-   db.prepare("UPDATE service_templates SET due_day=?,due_shift=?,ask_by_lead_days=?,source_reference=?,verified_at=?,verified_by=? WHERE id=? AND firm_id=?")
-    .bind(day,shift,lead,reference||null,verify?at:null,verify?user.id:null,existing.id,firm),
-   await audit(db,user,"updated","compliance_rule",existing.id,{due_day:day,due_shift:shift,ask_by_lead_days:lead,source_reference:reference,verified:verify})
+   db.prepare("UPDATE service_templates SET due_day=?,due_shift=?,ask_by_lead_days=?,source_reference=?,verified_at=?,verified_by=?,filing_required=? WHERE id=? AND firm_id=?")
+    .bind(day,shift,lead,reference||null,verify?at:null,verify?user.id:null,filing,existing.id,firm),
+   await audit(db,user,"updated","compliance_rule",existing.id,{due_day:day,due_shift:shift,ask_by_lead_days:lead,source_reference:reference,verified:verify,filing_required:Boolean(filing)})
   ]);
   return output({ok:true,existing_tasks_unchanged:true,
    note:"Future periods use the updated rule. Use a sourced due-date override for previously generated tasks."});

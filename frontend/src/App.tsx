@@ -15,7 +15,12 @@ import KeyboardHelp from "./KeyboardHelp";
 import MfaAuth from "./MfaAuth";
 import SecurityLog from "./SecurityLog";
 import Onboarding from "./Onboarding";
+import FirmProcedures,{TaskProcedure} from "./FirmProcedures";
 import ComplianceRules from "./ComplianceRules";
+import FirmDesk from "./FirmDesk";
+import NoticeRegister from "./NoticeRegister";
+import DeskRecord from "./DeskRecord";
+import FilingRegister from "./FilingRegister";
 import ClientPortal from "./ClientPortal";
 import {goShortcuts,isTextInteraction} from "./keyboard";
 import DeviceManager from "./DeviceManager";
@@ -26,7 +31,7 @@ import type { Client, DocumentStatus, Enrollment, Member, Requirement, Session, 
 
 const navItems:{id:View;label:string;icon:typeof Home}[]=[
  {id:"desk",label:"Desk",icon:Home},{id:"work",label:"Work Register",icon:ClipboardList},{id:"board",label:"Work Board",icon:ClipboardList},{id:"myday",label:"My Day",icon:ClipboardList},{id:"clients",label:"Clients",icon:Users},{id:"import",label:"Import Clients",icon:ArrowDownToLine},{id:"requests",label:"Bulk Requests",icon:ClipboardList},{id:"reminders",label:"Reminders",icon:CalendarDays},{id:"insights",label:"Practice Dashboard",icon:ChartColumn},
- {id:"documents",label:"Documents",icon:FolderOpen},{id:"tracker",label:"Data Tracker",icon:FolderOpen},{id:"compliance",label:"Compliance",icon:CalendarDays},
+ {id:"documents",label:"Documents",icon:FolderOpen},{id:"tracker",label:"Data Tracker",icon:FolderOpen},{id:"compliance",label:"Compliance",icon:CalendarDays},{id:"notices",label:"Notice Register",icon:ClipboardList},
  {id:"team",label:"Team",icon:BriefcaseBusiness},{id:"reports",label:"Reports",icon:ChartColumn},
  {id:"activity",label:"Activity & Sync",icon:ActivityIcon},{id:"security",label:"Security Audit",icon:ActivityIcon},{id:"onboarding",label:"Firm Setup",icon:BriefcaseBusiness},{id:"settings",label:"Settings",icon:Settings}
 ];
@@ -68,11 +73,11 @@ function RecordForm({kind,workspace,onCancel,onSave,busy,error}:{kind:ModalKind;
  let body:ReactNode=null;
  switch(kind){
   case "client":body=<><Input label="Client code (optional)" name="code"/><Input label="Legal / trading name" name="name" required/><Select label="Client category" name="category" items={[["Business","Business"],["Individual","Individual"],["Partnership","Partnership"],["Company","Company"],["Trust","Trust"]]}/><Input label="Client group" name="client_group"/><Input label="Email" name="email" type="email"/><Input label="Phone" name="phone"/><Input label="PAN" name="pan"/><Input label="Primary GSTIN" name="gstin"/><Select label="Client manager" name="manager_id" items={workspace.staff.map(s=>[s.id,s.name])} required={false}/><div className="field full"><label>Internal notes</label><textarea name="notes" maxLength={1000}/></div></>;break;
-  case "task":body=<><Select label="Client" name="client_id" items={clients}/><Input label="Work title" name="title" required/><Input label="Service (GST / TDS / Audit)" name="service" required/><Input label="Work period" name="period"/><Input label="Due date" name="due_date" type="date"/><Select label="Assignee" name="assignee_id" items={people} required={false}/><Select label="Priority" name="priority" items={[["medium","Medium"],["high","High"],["low","Low"]]}/><div className="field full"><label>Notes</label><textarea name="notes" maxLength={2000}/></div></>;break;
+  case "task":body=<><Select label="Client" name="client_id" items={clients}/><Input label="Work title" name="title" required/><Input label="Service (GST / TDS / Audit)" name="service" required/><Input label="Work period" name="period"/><Input label="Due date" name="due_date" type="date"/><Select label="Assignee" name="assignee_id" items={people} required={false}/><Select label="Reviewer" name="reviewer_id" items={people} required={false}/><Select label="Priority" name="priority" items={[["medium","Medium"],["high","High"],["low","Low"]]}/><div className="field full"><label>Notes</label><textarea name="notes" maxLength={2000}/></div><label><input type="checkbox" name="filing_required"/> Requires portal filing confirmation</label></>;break;
   case "document":body=<><Select label="Related assignment" name="task_id" items={jobs}/><Input label="Required document" name="name" required/><p className="hint">Document requirements start in Missing state until requested or received.</p></>;break;
   case "staff":body=<><Input label="Full name" name="name" required/><Input label="Work email" name="email" type="email" required/><Select label="Role" name="role" items={[["staff","Article / staff"],["manager","Manager"]]}/><Input label="Initial password (12+ characters)" name="password" type="password" required min="12"/></>;break;
-  case "template":body=<><Input label="Template name" name="name" required/><Input label="Service" name="service" required/><Select label="Frequency" name="frequency" items={[["monthly","Monthly"],["quarterly","Quarterly"],["annual","Annual"]]}/><Input label="Planning due day (1–28)" name="due_day" type="number" required min="1" max="28" defaultValue="15"/><Input label="Ask-by lead days" name="ask_by_lead_days" type="number" min="0" max="90" defaultValue="10"/><p className="hint">Planning dates are firm-configured, not verified statutory deadlines.</p></>;break;
-  case "enrollment":body=<><Select label="Client" name="client_id" items={clients}/><Select label="Recurring template" name="template_id" items={templates}/><Select label="Default assignee" name="assignee_id" items={people} required={false}/></>;break;
+  case "template":body=<><Input label="Template name" name="name" required/><Input label="Service" name="service" required/><Select label="Frequency" name="frequency" items={[["monthly","Monthly"],["quarterly","Quarterly"],["annual","Annual"]]}/><Input label="Planning due day (1–28)" name="due_day" type="number" required min="1" max="28" defaultValue="15"/><Input label="Ask-by lead days" name="ask_by_lead_days" type="number" min="0" max="90" defaultValue="10"/><label><input type="checkbox" name="filing_required"/> Requires portal filing confirmation</label><p className="hint">Enter the firm planning date.</p></>;break;
+  case "enrollment":body=<><Select label="Client" name="client_id" items={clients}/><Select label="Recurring template" name="template_id" items={templates}/><Select label="Default assignee" name="assignee_id" items={people} required={false}/><Select label="Default reviewer" name="reviewer_id" items={people} required={false}/></>;break;
   case "requirement":body=<><Select label="Service template" name="template_id" items={templates}/><Input label="Required document or information" name="name" required/><Input label="Sort order" name="sort_order" type="number" min="0" defaultValue="0"/><p className="hint">This requirement is added to all open generated tasks for the template and every future task.</p></>;break;
   case "override":body=<><Select label="Service template" name="template_id" items={templates}/><Input label="Work period (YYYY-MM, YYYY-Q1, or YYYY)" name="period" required/><Input label="New due date" name="new_due_date" type="date" required/><Input label="Source / notification reference" name="source_reference" required/><p className="hint">Manual override with an auditable source. Confirm the date before saving.</p></>;break;
  }
@@ -96,9 +101,12 @@ export default function App(){
  const [datePickerOpen,setDatePickerOpen]=useState(false);
  const [firmPickerOpen,setFirmPickerOpen]=useState(false);
  const [expandedTracker,setExpandedTracker]=useState(false);
+ const [expandedBoard,setExpandedBoard]=useState(false);
+ const [filingRegister,setFilingRegister]=useState(false);
  const [expandedRequest,setExpandedRequest]=useState(false);
  const [expandedDocuments,setExpandedDocuments]=useState(false);
  const [view,setView]=useState<View>("desk");
+ const [deskEntry,setDeskEntry]=useState<string|null>(()=>window.location.hash.match(/^#assignment\/([a-f0-9-]+)$/)?.[1]??null);
  const [workFilter,setWorkFilter]=useState<WorkFilter>("all");
  const [query,setQuery]=useState("");
  const [selected,setSelected]=useState<string|null>(null);
@@ -132,13 +140,23 @@ export default function App(){
   void getSession().then(async s=>{if(!alive)return;setSession(s);if(s.authenticated){const d=await getWorkspace();if(alive){setWorkspace(d);setLoadedAt(new Date().toLocaleString("en-IN"))}}}).catch(e=>{if(alive){setError(String(e));setSession({authenticated:false,needs_setup:false,user:null})}});
   return()=>{alive=false};
  },[enterPreview]);
- const navigate=useCallback((next:View)=>{setView(next);setSelected(null);setQuery("");setWorkFilter("all");setMobileNavOpen(false);setExpandedTracker(false);setExpandedRequest(false);setExpandedDocuments(false)},[]);
+ const selectDeskEntry=useCallback((taskId:string|null)=>{
+  setDeskEntry(taskId);
+  window.history.replaceState(null,"",window.location.pathname+window.location.search+(taskId?"#assignment/"+taskId:""));
+ },[]);
+ const closeDeskEntry=useCallback(()=>selectDeskEntry(null),[selectDeskEntry]);
+ const navigate=useCallback((next:View)=>{if(window.location.hash.startsWith("#assignment/"))selectDeskEntry(null);setView(next);setSelected(null);setQuery("");setWorkFilter("all");setMobileNavOpen(false);setExpandedTracker(false);setExpandedBoard(false);setExpandedRequest(false);setExpandedDocuments(false);setFilingRegister(false)},[selectDeskEntry]);
+ const openAssignment=useCallback((assignmentId:string)=>{
+  navigate("desk");
+  selectDeskEntry(assignmentId);
+ },[navigate,selectDeskEntry]);
  useEffect(()=>{
   const handler=(e:KeyboardEvent)=>{
    if(!workspace)return;
    if(keyboardHelpOpen)return;
    if(e.key==="Escape"){
     if(modal||selected||commandOpen||mobileNavOpen||datePickerOpen||firmPickerOpen){setModal(null);setSelected(null);setCommandOpen(false);setMobileNavOpen(false);setDatePickerOpen(false);setFirmPickerOpen(false)}
+    else if(deskEntry)selectDeskEntry(null);
     else navigate("desk");
     goKeyAt.current=0;return;
    }
@@ -172,7 +190,7 @@ export default function App(){
    if(pages[e.key]){e.preventDefault();navigate(pages[e.key])}
   };
   document.addEventListener("keydown",handler);return()=>document.removeEventListener("keydown",handler);
- },[workspace,navigate,preview,privileged,keyboardHelpOpen,modal,selected,commandOpen,mobileNavOpen,datePickerOpen,firmPickerOpen]);
+ },[workspace,navigate,deskEntry,selectDeskEntry,preview,privileged,keyboardHelpOpen,modal,selected,commandOpen,mobileNavOpen,datePickerOpen,firmPickerOpen]);
  const mutate=async(action:()=>Promise<unknown>,message="Record saved.")=>{
   if(preview){flash("Read-only preview: changes are disabled.");return}
   setBusy(true);setError("");
@@ -194,7 +212,8 @@ export default function App(){
  };
  const create=async(kind:ModalKind,values:Record<string,string>)=>{
   const path:{[K in ModalKind]:"clients"|"tasks"|"documents"|"staff"|"templates"|"enrollments"|"requirements"|"overrides"}={client:"clients",task:"tasks",document:"documents",staff:"staff",template:"templates",enrollment:"enrollments",requirement:"requirements",override:"overrides"};
-  await mutate(()=>createRecord(path[kind],values));
+  const payload=kind==="task"||kind==="template"?{...values,filing_required:values.filing_required==="on"}:values;
+  await mutate(()=>createRecord(path[kind],payload));
  };
  const changeTask=(t:Task,status:TaskStatus)=>void mutate(()=>patchTask(t.id,status),"Assignment updated.");
  const changeDocument=(d:Requirement,status:DocumentStatus)=>void mutate(()=>patchDocument(d.id,status),"Document updated.");
@@ -202,7 +221,9 @@ export default function App(){
  const open=(kind:ModalKind)=>{if(preview){flash("Read-only preview: sign in to create real records.");return}setError("");setModal(kind)};
  const taskDetails=(t:Task)=> <div className="detail-card"><div className="detail-head"><div><p className="hint">ASSIGNMENT DETAILS</p><h2>{t.title}</h2><p className="muted small">{clientName(t.client_id)} · {t.service} · {t.period??"No period"}</p></div><button aria-label="Close" className="close-button" onClick={()=>setSelected(null)}><X size={18}/></button></div>
   <div className="detail-kv"><div><label>Assignee</label><span>{memberName(t.assignee_id)}</span></div><div><label>Due date</label><span>{formatDate(t.due_date)}</span></div><div><label>Ask by</label><span>{formatDate(t.ask_by_date)}</span></div><div><label>Reviewer</label><span>{memberName(t.reviewer_id)}</span></div><div><label>Priority</label><StatusBadge status={t.priority}/></div></div>
-  <div className="field" style={{marginTop:20}}><label htmlFor="task-status">Update status</label><select id="task-status" value={t.status} disabled={busy||preview||(!privileged&&t.status==="done")} onChange={e=>changeTask(t,e.target.value as TaskStatus)}>{taskStatuses.filter(st=>privileged||st!=="done").map(st=><option key={st} value={st}>{statusLabel(st)}</option>)}</select></div>
+  <div className="field" style={{marginTop:20}}><label htmlFor="task-status">Update status</label><select id="task-status" value={t.status} disabled={busy||preview||t.status==="done"||t.status==="review"} onChange={e=>changeTask(t,e.target.value as TaskStatus)}>{taskStatuses.filter(st=>st!=="done"||t.status==="done").map(st=><option key={st} value={st}>{statusLabel(st)}</option>)}</select></div>
+  <div style={{marginTop:12}}><Button onClick={()=>{if(preview){navigate("board");setExpandedBoard(true);setSelected(t.id)}else openAssignment(t.id)}}>Open assignment workflow</Button></div>
+  <TaskProcedure key={t.id} taskId={t.id} preview={preview}/>
   <div className="detail-tabs"><span>Required documents</span></div>{workspace?.documents.filter(d=>d.task_id===t.id).map(d=><div className="detail-mini" key={d.id}><strong>{d.name}</strong> <StatusBadge status={d.status}/></div>)}
   {workspace?.documents.filter(d=>d.task_id===t.id).length===0&&<p className="muted small">No document requirements.</p>}
   <div style={{marginTop:15}}><Button onClick={()=>open("document")}><Plus size={15}/> Add requirement</Button></div>
@@ -223,7 +244,7 @@ export default function App(){
  },[workspace,query,workFilter,clientName,memberName,today,workSort]);
  const commands:CommandOption[]=useMemo(()=>{
    if(!workspace)return [];
-   const nav:CommandOption[]=navItems.map(n=>({id:"nav-"+n.id,group:"Navigate",title:n.label,hint:"Open "+n.label,onSelect:()=>navigate(n.id)}));
+   const nav:CommandOption[]=navItems.filter(n=>n.id!=="notices"||privileged).map(n=>({id:"nav-"+n.id,group:"Navigate",title:n.label,hint:"Open "+n.label,onSelect:()=>navigate(n.id)}));
    const tasks:CommandOption[]=workspace.tasks.map(t=>({id:"task-"+t.id,group:"Assignments",title:t.title,hint:clientName(t.client_id)+" · "+t.service+" · "+statusLabel(t.status),keywords:t.period||"",onSelect:()=>{navigate("work");setSelected(t.id)}}));
    const clients:CommandOption[]=workspace.clients.map(c=>({id:"client-"+c.id,group:"Clients",title:c.name,hint:c.category,onSelect:()=>{navigate("clients");setSelected(c.id)}}));
    const docs:CommandOption[]=workspace.documents.map(d=>({id:"document-"+d.id,group:"Documents",title:d.name,hint:clientName(d.client_id)+" · "+statusLabel(d.status),onSelect:()=>{navigate("documents");setSelected(d.id)}}));
@@ -260,7 +281,16 @@ export default function App(){
  ];
  function registerSearch(placeholder:string){return <input id="register-search" className="search" aria-label={placeholder} value={query} onChange={e=>setQuery(e.target.value)} placeholder={placeholder}/>}
  function previewBanner(){return preview?<div className="notice" style={{marginBottom:18}}>SAMPLE PREVIEW · Fictional records. All mutations, exports and messages are disabled. <button className="text-button" onClick={()=>window.location.assign("/")}>Exit preview</button></div>:null}
- function showDesk(){return <TallyGateway workspace={workspace!} onNavigate={navigate} preview={preview}/>;}
+ function showDesk(){
+  const assignmentId=preview?null:deskEntry;
+  return <>
+   <div hidden={Boolean(assignmentId)}>
+    <TallyGateway workspace={workspace!} onNavigate={navigate} preview={preview} active={!assignmentId}/>
+    <FirmDesk workspace={workspace!} preview={preview} onOpen={selectDeskEntry} active={!assignmentId}/>
+   </div>
+   {assignmentId&&<DeskRecord key={assignmentId} taskId={assignmentId} workspace={workspace!} onRefresh={refresh} onBack={closeDeskEntry}/>}
+  </>;
+ }
  function showWork(){
   const options:[WorkFilter,string][]=[["all","All work"],["mine","Assigned to me"],["todo","Pending"],["waiting","Waiting"],["review","In review"],["overdue","Overdue"],["done","Completed"]];
   const detail=workspace!.tasks.find(t=>t.id===selected);
@@ -302,12 +332,13 @@ export default function App(){
   </>;
  }
  function showCompliance(){
+  if(privileged&&filingRegister)return <FilingRegister preview={preview} onBack={()=>setFilingRegister(false)}/>;
   const dates=workspace!.tasks.filter(t=>t.due_date&&t.status!=="done").slice().sort((a,b)=>(a.due_date??"").localeCompare(b.due_date??""));
   const columns:Column<Task>[]=[taskCols[0],taskCols[1],taskCols[3],taskCols[4]];
-  return <>{previewBanner()}<Heading title="Compliance Calendar" subtitle="Recurring work templates and firm-planned due dates" actions={<>{privileged&&<><Button kind="primary" onClick={()=>open("template")}><Plus size={16}/> New template</Button><Button onClick={()=>open("enrollment")}>Enroll client</Button><Button onClick={()=>open("requirement")}>Add requirement</Button><Button onClick={()=>open("override")}>Override date</Button></>}</>}/>
+  return <>{previewBanner()}<Heading title="Compliance Calendar" subtitle="Recurring work templates and firm-planned due dates" actions={<>{privileged&&<><Button kind="primary" onClick={()=>open("template")}><Plus size={16}/> New template</Button><Button onClick={()=>open("enrollment")}>Enroll client</Button><Button onClick={()=>open("requirement")}>Add requirement</Button><Button onClick={()=>open("override")}>Override date</Button><Button onClick={()=>setFilingRegister(true)}>Filing evidence</Button><Button onClick={()=>navigate("notices")}>Notice Register</Button></>}</>}/>
    <div className="notice" style={{marginBottom:17}}>Due days here are internal planning dates, not legally verified filing deadlines. Confirm statutory dates against the official rules.</div>
    <ComplianceRules principal={Boolean(principal)} preview={preview}/>
-   <div className="split-grid"><Panel title="Recurring service templates">{workspace!.templates.length===0?<Empty title="No recurring templates"/>:workspace!.templates.map(t=><div className="stats-line" key={t.id}><div className="grow"><strong className="small">{t.name}</strong><p className="hint">{t.service} · {t.frequency} · planning day {t.due_day}</p></div><span className="badge-number">{workspace!.enrollments.filter((e:Enrollment)=>e.template_id===t.id&&e.active).length} clients</span>
+   <div className="split-grid"><Panel title="Recurring service templates">{workspace!.templates.length===0?<Empty title="No recurring templates"/>:workspace!.templates.map(t=><div className="stats-line" key={t.id}><div className="grow"><strong className="small">{t.name}</strong><p className="hint">{t.service} · {t.frequency} · planning day {t.due_day}{t.filing_required?" · filing confirmation required":""}</p></div><span className="badge-number">{workspace!.enrollments.filter((e:Enrollment)=>e.template_id===t.id&&e.active).length} clients</span>
       <div className="muted small" style={{width:"100%"}}>Ask by {t.ask_by_lead_days??10} days early · {(workspace!.requirements??[]).filter(r=>r.template_id===t.id&&r.required).map(r=>r.name).join(", ")||"No requirements configured"}</div></div>)}
     {privileged&&<div className="toolbar" style={{marginTop:15}}><label htmlFor="period">Generate work for period</label><input id="period" type="month" className="control" value={period} onChange={e=>setPeriod(e.target.value)}/><Button disabled={busy||preview} onClick={()=>void mutate(async()=>{const r=await generatePeriod(period);flash(r.created+" assignments created; "+r.already+" already existed.")},"Work generated.")}>Generate assignments</Button></div>}</Panel>
     <section><Panel title="Upcoming deadlines"><p className="muted small">Firm-set due dates and reporting periods</p></Panel><Register columns={columns} rows={dates} empty="No scheduled work"/></section>
@@ -343,6 +374,15 @@ export default function App(){
    {key:"review",title:"Pending Review",render:m=>tasks.filter(t=>t.assignee_id===m.id&&t.status==="review").length}
   ];
   return <>{previewBanner()}<Heading title="Work Reports" subtitle="Firm summary and staff-wise work distribution" actions={<Button onClick={()=>download("tasks")}><ArrowDownToLine size={16}/> Export Work</Button>}/>
+   {principal&&<Panel title="Billing handoff">
+    <p className="hint">Export reviewed assignments for billing preparation in Excel or Tally. The CSV includes the client code, period, recorded time and filing state.</p>
+    <form className="toolbar" action="/api/export" method="get">
+     <input type="hidden" name="kind" value="billing"/>
+     <label>Approved from <input className="control" type="date" name="from" disabled={preview}/></label>
+     <label>Approved through <input className="control" type="date" name="through" disabled={preview}/></label>
+     <Button type="submit" disabled={preview}><ArrowDownToLine size={16}/> Export billing CSV</Button>
+    </form>
+   </Panel>}
    <div className="erp-section-header">Assignment Summary</div>
    <table className="erp-report-summary"><tbody>{summary.map(([name,count])=><tr key={name}><th scope="row">{name}</th><td>{count}</td></tr>)}</tbody></table>
    <div className="erp-section-header">Staff-wise Work Distribution</div>
@@ -367,10 +407,11 @@ export default function App(){
     </Panel>
     <DeviceManager preview={preview} role={workspace!.user.role}/>
     <SheetsSettings preview={preview} principal={workspace!.user.role==="principal"}/>
+    {principal&&<FirmProcedures workspace={workspace!} preview={preview}/>}
    </>;
   }
  let page:ReactNode=null;
- if(workspace){switch(view){case "desk":page=showDesk();break;case "work":page=showWork();break;case "board":page=<TallyTaskRegister workspace={workspace} onNavigate={navigate} preview={preview} onOpen={t=>{navigate("work");setSelected(t.id)}}/>;break;case "myday":page=<WorkBoard workspace={workspace} preview={preview} mode="myday" onRefresh={refresh}/>;break;case "clients":page=showClients();break;case "import":page=<ImportWizard workspace={workspace} preview={preview} onRefresh={refresh}/>;break;case "requests":page=expandedRequest?<Composer workspace={workspace} preview={preview} onRefresh={refresh}/>:<TallyRequestVoucher workspace={workspace} preview={preview} onAdvanced={()=>setExpandedRequest(true)}/>;break;case "reminders":page=<Reminders workspace={workspace} preview={preview}/>;break;case "insights":page=<Insights preview={preview} demoCount={workspace.tasks.length} onNavigate={navigate}/>;break;case "documents":page=expandedDocuments?showDocuments():<TallyReceivedVoucher workspace={workspace} preview={preview} onAdvanced={()=>setExpandedDocuments(true)}/>;break;case "tracker":page=expandedTracker?<DataTracker workspace={workspace} preview={preview}/>:<TallyDataGrid workspace={workspace} preview={preview} onNavigate={navigate} onOpenRecord={()=>setExpandedTracker(true)}/>;break;case "compliance":page=showCompliance();break;case "team":page=showTeam();break;case "reports":page=showReports();break;case "activity":page=showActivity();break;case "security":page=<SecurityLog principal={Boolean(principal)} preview={preview}/>;break;case "onboarding":page=<Onboarding workspace={workspace} preview={preview} onNavigate={navigate} onRefresh={refresh}/>;break;case "settings":page=showSettings();break;}}
+ if(workspace){switch(view){case "desk":page=showDesk();break;case "work":page=showWork();break;case "board":page=expandedBoard?<><div className="toolbar"><Button onClick={()=>{setExpandedBoard(false);setSelected(null)}}>Back to task register</Button></div><WorkBoard workspace={workspace} preview={preview} mode="board" initialTaskId={selected} onRefresh={refresh}/></>:<><div className="toolbar"><Button onClick={()=>setExpandedBoard(true)}>Assignment and review tools</Button></div><TallyTaskRegister workspace={workspace} onNavigate={navigate} preview={preview} onOpen={t=>{if(preview){setSelected(t.id);setExpandedBoard(true)}else openAssignment(t.id)}}/></>;break;case "myday":page=<WorkBoard workspace={workspace} preview={preview} mode="myday" onRefresh={refresh}/>;break;case "clients":page=showClients();break;case "import":page=<ImportWizard workspace={workspace} preview={preview} onRefresh={refresh}/>;break;case "requests":page=expandedRequest?<Composer workspace={workspace} preview={preview} onRefresh={refresh}/>:<TallyRequestVoucher workspace={workspace} preview={preview} onAdvanced={()=>setExpandedRequest(true)}/>;break;case "reminders":page=<Reminders workspace={workspace} preview={preview}/>;break;case "insights":page=<Insights preview={preview} demoCount={workspace.tasks.length} onNavigate={navigate}/>;break;case "documents":page=expandedDocuments?showDocuments():<TallyReceivedVoucher workspace={workspace} preview={preview} onAdvanced={()=>setExpandedDocuments(true)}/>;break;case "tracker":page=expandedTracker?<DataTracker workspace={workspace} preview={preview}/>:<TallyDataGrid workspace={workspace} preview={preview} onNavigate={navigate} onOpenRecord={()=>setExpandedTracker(true)}/>;break;case "compliance":page=showCompliance();break;case "notices":page=<NoticeRegister workspace={workspace} preview={preview} onAssignment={openAssignment}/>;break;case "team":page=showTeam();break;case "reports":page=showReports();break;case "activity":page=showActivity();break;case "security":page=<SecurityLog principal={Boolean(principal)} preview={preview}/>;break;case "onboarding":page=<Onboarding workspace={workspace} preview={preview} onNavigate={navigate} onRefresh={refresh}/>;break;case "settings":page=showSettings();break;}}
  if(!session)return <main className="initial-loading">Loading Chamber…</main>;
  const portalToken=typeof window==="undefined"?null:window.location.hash.match(/^#\/portal\/([0-9a-f]{64})$/)?.[1];
  if(portalToken)return <ClientPortal token={portalToken}/>;
@@ -380,7 +421,7 @@ export default function App(){
       setLoadedAt(new Date().toLocaleString("en-IN"));setMfaPending(null);setError("");
     }}/>;
  if(!session.authenticated||!workspace)return <Authentication needsSetup={session.needs_setup} onSubmit={handleAuth} error={error} busy={busy} onPreview={enterPreview}/>;
- const currentPage=view==="desk"?"Gateway of Chamber":({tracker:"Pending Data Tracker",board:"Task Allocation",requests:"Data Request",documents:"Data Received",work:"Staff Work Register"} as Partial<Record<View,string>>)[view]||navItems.find(n=>n.id===view)?.label||"Gateway of Chamber";
+ const currentPage=view==="desk"?(deskEntry?"Assignment workflow":"Gateway of Chamber"):({tracker:"Pending Data Tracker",board:"Task Allocation",requests:"Data Request",documents:"Data Received",work:"Staff Work Register"} as Partial<Record<View,string>>)[view]||navItems.find(n=>n.id===view)?.label||"Gateway of Chamber";
  const rightActions:{key:string;label:string;onSelect:()=>void}[]=[
   {key:"F2",label:"Date",onSelect:()=>setDatePickerOpen(true)},
   {key:"F3",label:"Firm",onSelect:()=>setFirmPickerOpen(true)},
@@ -395,7 +436,7 @@ export default function App(){
   {key:"F12",label:"Configure",onSelect:()=>navigate("settings")}
  ];
  const dateText=new Date(shownDate+"T12:00:00").toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"});
- const hints=view==="desk"?"↑↓ Select · Enter Open · Alt+G Go To · F1 Help":view==="tracker"&&!expandedTracker?"↑↓←→ Move · Enter Open entry · F4–F9 Actions · Alt+G Go To · Esc Back":view==="board"?"↑↓ Move · Enter Open assignment · Alt+G Go To · Esc Back":"Alt+G Go To · F2 Date · F3 Firm · F4–F12 Navigate · Esc Gateway";
+ const hints=view==="desk"?(deskEntry?"Esc Back · Tab Next field · F1 Help":"↑↓ Select · Enter Open · / Find assignments · Alt+G Go To"):view==="tracker"&&!expandedTracker?"↑↓←→ Move · Enter Open entry · F4–F9 Actions · Alt+G Go To · Esc Back":view==="board"?"↑↓ Move · Enter Open assignment · Alt+G Go To · Esc Back":"Alt+G Go To · F2 Date · F3 Firm · F4–F12 Navigate · Esc Gateway";
  return <div className="tp-app">
   <a href="#erp-main" className="tp-skip-link">Skip to contents</a>
   <header className="tp-topbar" aria-label="Main toolbar">
